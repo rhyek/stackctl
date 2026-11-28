@@ -14,6 +14,7 @@ import {
   envKeysFile,
   packageEnvLayer,
 } from '../env';
+import { currentProfile } from '../env-base';
 import { type EnvWatch, type WatchTarget, watchEnvFiles } from '../env-watch';
 import { commandLine, logTimestamp } from '../format';
 import {
@@ -48,6 +49,7 @@ import { sessionTrustFile } from '../trust-file';
 import { callEach } from '../util';
 import type { LogStore } from './log-store';
 import { waitsFor } from './plan';
+import { heldPortRefusal } from './port-check';
 import { type Clock, type Readiness, systemClock } from './readiness';
 import {
   ChildRecords,
@@ -156,6 +158,12 @@ export type OneOff = string | { shell: string };
 /** How an {@link Supervisor.add} went. */
 export type AddOutcome = 'done' | 'closing' | 'unknown';
 
+/**
+ * Checks `service`'s `port` right before its process spawns: `null` to spawn it, or why it may
+ * not, which fails the start as a failed `beforeStart` does.
+ */
+export type PortCheck = (service: string, port: number) => Promise<string | null>;
+
 /** How long the first `.env` read may take before a `[stackctl]` warning names what it waits on. */
 const ENV_READ_WARN_MS = 3_000;
 
@@ -217,10 +225,15 @@ interface Service {
   asked: boolean;
   /**
    * The error of the start hook that failed it, until its next start or its process's end: its
-   * `afterStart`'s or `afterReady`'s while it is `failed`, its `beforeStart`'s while it is
-   * `crashed` with no process ever spawned.
+   * `afterStart`'s or `afterReady`'s while it is `failed`, its `beforeStart`'s (or why its port
+   * was refused) while it is `crashed` with no process ever spawned.
    */
   failure: string | null;
+  /**
+   * Its last start found its port in use, and refused it: it is never ready (a healthcheck the
+   * other program answers included) until a start spawns it.
+   */
+  portRefused: boolean;
   /** Called when its health flips to passing, while its `afterReady` waits for that. */
   healthWait: ((healthy: boolean) => void) | null;
   /**
@@ -312,6 +325,7 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
   private readonly readiness: Readiness;
   private readonly clock: Clock;
   private readonly createProcess: (opts: ServiceProcessOptions) => SupervisedProcess;
+  private readonly portCheck: PortCheck;
   private readonly hooks: ServiceHooks | undefined;
   /** The session shows the terminal UI: a line can name its keys. */
   private readonly interactive: boolean;
@@ -353,6 +367,8 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
     clock?: Clock;
     /** Makes each process; a {@link ServiceProcess} unless given. */
     createProcess?: (opts: ServiceProcessOptions) => SupervisedProcess;
+    /** Checks a service's port before its process spawns; {@link heldPortRefusal} unless given. */
+    portCheck?: PortCheck;
     /** The services' `lifecycle` hooks; none run without it. */
     hooks?: ServiceHooks;
     /** The session shows the terminal UI; not unless given. */
@@ -364,6 +380,16 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
     this.readiness = opts.readiness;
     this.clock = opts.clock ?? systemClock;
     this.createProcess = opts.createProcess ?? ((o) => new ServiceProcess(o));
+    this.portCheck =
+      opts.portCheck ??
+      ((service, port) =>
+        heldPortRefusal({
+          service,
+          port,
+          root: this.resolvedWorkspaceDir,
+          profile: currentProfile(),
+          own: () => this.groups(),
+        }));
     this.hooks = opts.hooks;
     this.interactive = opts.interactive ?? false;
     this.root = this.plan.cwd ?? process.cwd();
@@ -860,6 +886,7 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
       reading: null,
       asked: false,
       failure: null,
+      portRefused: false,
       healthWait: null,
       spawnedWith: null,
       stopRun: null,
@@ -946,11 +973,12 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
   /**
    * A start's sequence, for the start or restart on `turn`: its `beforeStart` (held `pending`
    * meanwhile; a restart's stays `restarting`), a read of the `.env` files the hook may have
-   * written, the spawn, `spawned`, its `afterStart`. Nothing after the hook once a newer start,
+   * written, the check of its `port` ({@link PortCheck}, `pending` or `restarting` the same), the
+   * spawn, `spawned`, its `afterStart`. Nothing after the hook or the check once a newer start,
    * stop or restart, or the shutdown, came first: that abandons the hook ({@link supersede}). A
-   * hook that failed ends the service as a start that failed. Without a `beforeStart` nothing is
-   * awaited before the spawn: a start spawns in the tick it is free to. Resolves `false` when a
-   * newer request or the shutdown came first.
+   * hook that failed, or a port in use, ends the service as a start that failed. Without a
+   * `beforeStart` or a `port` nothing is awaited before the spawn: a start spawns in the tick it
+   * is free to. Resolves `false` when a newer request or the shutdown came first.
    */
   private async startProcess(
     svc: Service,
@@ -982,6 +1010,28 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
       if (typeof outcome === 'object') {
         this.failBeforeStart(svc, failedLine('beforeStart', outcome.error));
         return true;
+      }
+    }
+    const port = svc.config.port;
+    if (port !== undefined) {
+      if (svc.state !== 'restarting') {
+        this.setState(svc, 'pending');
+      }
+      svc.failure = null;
+      const refusal = await this.portCheck(name, port);
+      // Checked again: the latest request wins.
+      if (svc.turn !== turn || this.closing) {
+        return false;
+      }
+      if (refusal !== null) {
+        svc.portRefused = true;
+        this.readiness.releaseReady(name, false);
+        this.failBeforeStart(svc, refusal);
+        return true;
+      }
+      if (svc.portRefused) {
+        svc.portRefused = false;
+        this.readiness.releaseReady(name, true);
       }
     }
     const proc = this.spawn(svc, this.hooks?.has(name, 'beforeStart') ?? false);
@@ -1215,9 +1265,10 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
   }
 
   /**
-   * The service's `beforeStart` failed, so nothing was spawned: it is `crashed` (it reads
-   * `stopped`) with `message` kept as why ({@link failure}), logged as an error, and each service
-   * waiting on it is told why it still waits. No exit is reported: no process ever ran.
+   * The service's `beforeStart` failed, or its port was in use, so nothing was spawned: it is
+   * `crashed` (it reads `stopped`) with `message` kept as why ({@link failure}), logged as an
+   * error, and each service waiting on it is told why it still waits. No exit is reported: no
+   * process ever ran.
    */
   private failBeforeStart(svc: Service, message: string): void {
     svc.exitCode = null;

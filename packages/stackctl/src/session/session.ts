@@ -79,6 +79,7 @@ import { startSessionDevReverseProxy } from './start-proxy';
 import {
   type OneOff,
   type OneOffResult,
+  type PortCheck,
   type ServiceState,
   type SupervisedProcess,
   Supervisor,
@@ -182,6 +183,8 @@ export interface SessionSeams {
   /** The command an infra action runs the CLI with; this stackctl's own `[node, cli.js]` unless given. */
   infraCli?: string[];
   createProcess?: (opts: ServiceProcessOptions) => SupervisedProcess;
+  /** Checks a service's port before it spawns; the real check of its loopback addresses unless given. */
+  portCheck?: PortCheck;
   probe?: (name: string) => Promise<boolean>;
   /** The git branch for the first frame; {@link readGitBranch} unless given. */
   readBranch?: () => string | null;
@@ -403,6 +406,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
       logs: this.logs,
       readiness: this.readiness,
       createProcess: this.seams.createProcess,
+      portCheck: this.seams.portCheck,
       interactive: this.interactive,
       // The services' hooks get the environment their dev process gets, and log under its label.
       hooks: loaded

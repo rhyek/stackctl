@@ -64,7 +64,8 @@ export interface SessionStatus<P extends string = ServiceName> {
   /**
    * Why a service can't get ready because a start hook failed. For a `failed` service, the hook's
    * error: `afterStart failed: <message>` or `afterReady failed: <message>`. For a `stopped` one
-   * that was never started because its `beforeStart` failed: `beforeStart failed: <message>`. For
+   * that was never started because its `beforeStart` failed: `beforeStart failed: <message>`; or
+   * because its port was in use: `port 3001 is already in use by …`. For
    * a `waiting` one held by such a service it waits for, directly or through others that wait:
    * `waiting for api, which failed: <its error>. Run stackctl service restart -s api once it is
    * fixed; a change to stackctl.config.ts needs a new session` (`which failed to start: …` after

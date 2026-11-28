@@ -2,7 +2,9 @@
  * Sessions without the TUI: a headless run, `start --detach` and `stop`, `service` driving a
  * detached session, and a takeover with `--kill-others`.
  */
+import { once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { isProcessAlive } from '../src/process-info';
@@ -132,6 +134,36 @@ test('start --detach in CI: the session outlives the command, and stop ends it',
     () => `the session (pid ${String(pid)}) still runs`,
   );
   expect(sessionRecord(ws(), 'test')).toBeNull();
+});
+
+test('start --detach refuses a service whose port another program holds on ::1, naming it', async () => {
+  // The case that slips past a bind: on macOS api's server binds the wildcard address beside it,
+  // and \`localhost\` reaches this one.
+  const holder = net.createServer((socket) => socket.destroy());
+  holder.listen(PORTS.api, '::1');
+  const bound = await Promise.race([
+    once(holder, 'listening').then(() => true),
+    once(holder, 'error').then(() => false),
+  ]);
+  if (!bound) {
+    return; // This machine can't bind `::1`.
+  }
+  track({ close: () => new Promise<void>((resolve) => holder.close(() => resolve())) });
+  const ci = { CI: '1' };
+  track({
+    close: async () => {
+      if (sessionRecord(ws(), 'test')) {
+        await runCli(['stop'], { cwd: ws(), env: ci });
+      }
+    },
+  });
+
+  const start = await runCli(['start', '--detach', '-s', 'api'], { cwd: ws(), env: ci });
+  expect(start.exit, start.stdout).toEqual({ code: 1, signal: null });
+  expect(start.stderr).toContain(
+    `api failed to start: port ${String(PORTS.api)} is already in use by another program (pid ${String(process.pid)}).`,
+  );
+  expect(servicePids('api')).toEqual([]);
 });
 
 /** The pids of `name`'s running dev processes, as the fixture server records them. */

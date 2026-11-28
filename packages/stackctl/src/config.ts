@@ -2346,16 +2346,23 @@ function validateReverseProxy(
 }
 
 /**
- * Checks the infra services' `port` on its own, with or without a dev reverse proxy: a service's
- * port on the host is one nothing else in the config may claim — a service listening there too
- * would be shadowed by, or shadow, the service's published port.
+ * Checks the services' and infra services' `port`, with or without a dev reverse proxy: a port on
+ * the host is one nothing else in the config may claim — two listening there shadow each other.
  */
-function validateInfraServices(services: InfraServiceEntry[], packages: AnyServiceConfig[]) {
+function validatePorts(services: InfraServiceEntry[], packages: AnyServiceConfig[]) {
   const portOwners = new Map<number, string>();
   for (const pkg of packages) {
-    if (pkg.port !== undefined) {
-      portOwners.set(pkg.port, `the service ${pkg.name}`);
+    if (pkg.port === undefined) {
+      continue;
     }
+    const owner = portOwners.get(pkg.port);
+    if (owner !== undefined) {
+      throw new Error(
+        `the service ${pkg.name} has port ${String(pkg.port)}, which is also ${owner}'s — ` +
+          'two things cannot listen on one port. Give one of them a different port.',
+      );
+    }
+    portOwners.set(pkg.port, `the service ${pkg.name}`);
   }
   for (const { name, service } of services) {
     // A disabled service's port is never resolved, so it has none to check — and claims none.
@@ -2785,7 +2792,7 @@ export function defineConfig<
   // proxy against them all. (stackctl adds no footer link of its own: `urls` holds exactly what
   // the config lists — `'/'` or `''` there is how a service shows its public origin.)
   const services = infraServicesOf({ infra });
-  validateInfraServices(services, packages);
+  validatePorts(services, packages);
   if (reverseProxy) {
     validateReverseProxy(reverseProxy, packages, services);
   }

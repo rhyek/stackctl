@@ -238,7 +238,9 @@ stop's hooks included. For infra services, use [`stackctl infra`](#stackctl-infr
   the command to restart it. `start` of a `failed` one does nothing and exits `1`:
   `api is running, but failed: afterReady failed: boom. Run stackctl service restart -s api once it is fixed; a change to stackctl.config.ts needs a new session.`
   One whose `beforeStart` failed was not started:
-  `api failed to start: beforeStart failed: boom. …`.
+  `api failed to start: beforeStart failed: boom. …`. Nor was one whose
+  [port](../config/services.md#port) is in use:
+  `api failed to start: port 3001 is already in use by another program (pid 4242). …`.
 - **`stop` waits for the service's stop hooks**, however long they take, and names the one it
   waits for: `api's beforeStop is still running: the stop goes on once it has finished. To
   abandon the hook, stop the service again: stackctl service stop -s api`.

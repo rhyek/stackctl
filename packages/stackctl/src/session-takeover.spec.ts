@@ -227,6 +227,18 @@ describe('which dev-port holders are killed', () => {
     });
   });
 
+  test("a holder in a workspace nested in this one, a git worktree's, is another program's", () => {
+    const nested = (cwd: string) => cwd.startsWith('/work/repo/.claude/worktrees/');
+    const holders = [
+      { pid: 50, cwd: '/work/repo/.claude/worktrees/feat/web', group: 50 },
+      { pid: 51, cwd: '/work/repo/web', group: 51 },
+    ];
+    expect(sortHolders(holders, { root, ownGroup: 7, others: none, nested })).toEqual({
+      kill: [51],
+      messages: ['dev port held by another program (pid 50) — leaving it alone'],
+    });
+  });
+
   test("another profile's session itself is left wherever it runs; its groups, in the workspace", () => {
     const others = { pids: new Map([[30, 'test']]), groups: new Map([[40, 'test']]) };
     const holders = [
@@ -399,6 +411,28 @@ describe.runIf(unix)('freeing the dev ports', () => {
     expect(running(otherProfile.child)).toBe(true);
     expect(running(otherSession.child)).toBe(true);
     expect(running(foreign.child)).toBe(true);
+  }, 20_000);
+
+  test('leaves a holder in a git worktree under the workspace, which is a workspace of its own', async () => {
+    const root = tmpDir();
+    const worktree = path.join(root, '.claude', 'worktrees', 'feat');
+    fs.mkdirSync(worktree, { recursive: true });
+    fs.writeFileSync(path.join(worktree, 'stackctl.config.ts'), 'export default {};\n');
+    const held = await listener(worktree);
+    const messages: string[] = [];
+    await freeDevPorts({ root, profile: 'development', ports: [held.port], onStatus: (m) => messages.push(m) }); // oxfmt-ignore
+    expect(messages).toEqual([
+      'freeing dev ports',
+      `dev port held by another program (pid ${String(held.child.pid)}) — leaving it alone`,
+    ]);
+    expect(running(held.child)).toBe(true);
+  }, 20_000);
+
+  test('a holder it kills is gone once it returns', async () => {
+    const root = tmpDir();
+    const held = await listener(root);
+    await freeDevPorts({ root, profile: 'development', ports: [held.port], onStatus: () => {} });
+    expect(alive(held.child.pid!)).toBe(false);
   }, 20_000);
 
   test("leaves a holder in another profile's session's own group, which it never recorded", async () => {

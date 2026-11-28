@@ -242,6 +242,7 @@ function setup(opts: {
       procs.push(proc);
       return proc;
     },
+    portCheck: () => Promise.resolve(null),
     probe: () => Promise.resolve(true),
     readBranch: () => 'main',
     watchBranch: () => ({ branch: 'main', stop: () => {} }),

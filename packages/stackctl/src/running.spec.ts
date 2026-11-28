@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -10,6 +11,8 @@ import {
   updateRunning,
   pickRandomPort,
   decideControlPort,
+  isPortInUse,
+  isPortListening,
   readOtherProfilesRunning,
   runningFilePath,
   removeOwnRunning,
@@ -373,5 +376,60 @@ describe('per-profile session records', () => {
     ).rejects.toThrow(/apiPort 5000 is in use by this project's development session \(pid 111\)/);
     expect(shutdownCalled).toBe(false);
     expect(readRunning(cwd, 'test')).toBeNull();
+  });
+});
+
+/** A TCP server on `host`, on a port the system picks; `null` when `host` can't be bound here. */
+async function listenOn(
+  host: string,
+): Promise<{ port: number; close: () => Promise<void> } | null> {
+  const server = net.createServer();
+  const port = await new Promise<number | null>((resolve) => {
+    server.once('error', () => resolve(null));
+    server.listen(0, host, () => resolve((server.address() as net.AddressInfo).port));
+  });
+  return port === null
+    ? null
+    : { port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+/** A port nothing listens on: one the system handed out, and took back. */
+async function freePort(): Promise<number> {
+  const server = (await listenOn('127.0.0.1'))!;
+  await server.close();
+  return server.port;
+}
+
+/** Whether this machine can bind `::1`: not with IPv6 off. */
+const hasIpv6Loopback = await listenOn('::1').then(async (server) => {
+  await server?.close();
+  return server !== null;
+});
+
+describe('isPortInUse', () => {
+  test('sees a server on 127.0.0.1 only', async () => {
+    const server = (await listenOn('127.0.0.1'))!;
+    try {
+      expect(await isPortInUse(server.port)).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test.skipIf(!hasIpv6Loopback)(
+    'sees a server on ::1 only, which the control port probe does not',
+    async () => {
+      const server = (await listenOn('::1'))!;
+      try {
+        expect(await isPortInUse(server.port)).toBe(true);
+        expect(await isPortListening(server.port)).toBe(false);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  test('is false with nothing listening', async () => {
+    expect(await isPortInUse(await freePort())).toBe(false);
   });
 });

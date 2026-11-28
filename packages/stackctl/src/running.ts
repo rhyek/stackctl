@@ -224,10 +224,10 @@ export function pickRandomPort(exclude: number[] = []): number {
   return avail[Math.floor(Math.random() * avail.length)]!;
 }
 
-/** `true` if something is accepting TCP connections on `127.0.0.1:port`. */
-export function isPortListening(port: number, timeoutMs = 400): Promise<boolean> {
+/** `true` if something is accepting TCP connections on `host:port`. */
+function accepts(port: number, host: string, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = net.connect({ port, host: '127.0.0.1' });
+    const socket = net.connect({ port, host });
     const finish = (v: boolean) => {
       socket.destroy();
       resolve(v);
@@ -235,8 +235,28 @@ export function isPortListening(port: number, timeoutMs = 400): Promise<boolean>
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => finish(true));
     socket.once('timeout', () => finish(false));
-    socket.once('error', () => resolve(false));
+    socket.once('error', () => finish(false));
   });
+}
+
+/**
+ * `true` if something is accepting TCP connections on `127.0.0.1:port`: what the control API
+ * binds, and its client dials.
+ */
+export function isPortListening(port: number, timeoutMs = 400): Promise<boolean> {
+  return accepts(port, '127.0.0.1', timeoutMs);
+}
+
+/**
+ * `true` if something is accepting TCP connections on `port` on either loopback address,
+ * `127.0.0.1` or `::1`. Both count: on macOS a server binding the wildcard address succeeds next
+ * to one holding a loopback address, and `localhost` (`::1` first) then reaches the other one.
+ */
+export async function isPortInUse(port: number, timeoutMs = 400): Promise<boolean> {
+  const answers = await Promise.all(
+    ['127.0.0.1', '::1'].map((host) => accepts(port, host, timeoutMs)),
+  );
+  return answers.includes(true);
 }
 
 /**
