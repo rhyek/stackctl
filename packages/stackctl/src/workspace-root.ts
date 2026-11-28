@@ -27,6 +27,20 @@ export function findConfigPath(cwd: string = process.cwd()): string | null {
   return null;
 }
 
+/**
+ * Whether `dir`, inside the workspace at `root`, belongs to another workspace nested in it: a
+ * directory from `dir` up to `root` (not `root` itself) holds a stackctl config, and it isn't
+ * this workspace's own `configDir`. A git worktree checked out under the repo is one.
+ */
+export function inNestedWorkspace(root: string, dir: string, configDir: string = root): boolean {
+  for (let d = dir; d !== root && d !== path.dirname(d); d = path.dirname(d)) {
+    if (d !== configDir && findConfigPath(d) !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** No `stackctl.config.ts` where the workspace was looked for. */
 export class WorkspaceNotFoundError extends Error {}
 

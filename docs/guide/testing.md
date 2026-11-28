@@ -42,7 +42,8 @@ await stack.stop();
 - **The session ends with the process that started it**, however that ends: `stop()`, a runner
   that exits, a `kill -9`. Nothing is left running.
 - **It fails rather than share.** If a `test` session is already running, the call rejects,
-  naming its pid. Pass `killOthers: true` to replace it.
+  naming its pid. Pass `killOthers: true` to replace it. A service whose
+  [port](../config/services.md#port) is in use fails it too, naming what holds the port.
 - **On failure it rejects** with the reason and the log's path, after stopping the session:
   `not ready after 300s: worker`.
 

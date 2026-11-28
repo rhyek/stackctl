@@ -596,7 +596,8 @@ export async function startDevReverseProxy(opts: {
       failedPage(req, res, route);
       return;
     }
-    // Stopped because its `beforeStart` failed: it was never started, and says why.
+    // Stopped because its `beforeStart` failed or its port was in use: it was never started, and
+    // says why.
     const error = status === 'stopped' ? (manager?.failureOf(route.package) ?? null) : null;
     sendProblem(req, res, {
       status: 503,

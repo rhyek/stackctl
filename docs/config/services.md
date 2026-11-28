@@ -69,6 +69,11 @@ A callback that returns `NaN`, the usual sign of a missing variable, is an error
 service and the env files that were read. Only a `PORT` in a `.env` file in the service's own
 directory overrides the injected one.
 
+A port something else already holds stops the service's start. It is left `stopped`, and the
+log and `stackctl status` name what holds the port: `port 3001 is already in use by another
+program (pid 4242)`, or another profile's session. Free the port and restart the service, or
+give it another port, which takes a new session.
+
 ## `healthcheck`
 
 - **Type:** `string | (ctx) => string | { url, timeout }`

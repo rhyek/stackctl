@@ -25,7 +25,13 @@ import type {
   ServiceProcessEvents,
   ServiceProcessOptions,
 } from './service-process';
-import { type ServiceState, type SupervisedProcess, Supervisor, publicStatus } from './supervisor';
+import {
+  type PortCheck,
+  type ServiceState,
+  type SupervisedProcess,
+  Supervisor,
+  publicStatus,
+} from './supervisor';
 import type { LogLine, SessionPlan } from './types';
 
 const HC = 'http://127.0.0.1:1/health';
@@ -259,6 +265,8 @@ function setup(opts: {
   events?: string[];
   /** The session shows the terminal UI. */
   interactive?: boolean;
+  /** Checks each port before its spawn; none is in use unless given. */
+  portCheck?: PortCheck;
 }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-sup-')));
   for (const [name, service] of Object.entries(opts.services)) {
@@ -309,6 +317,7 @@ function setup(opts: {
     clock,
     hooks: opts.hooks,
     interactive: opts.interactive,
+    portCheck: opts.portCheck ?? (() => Promise.resolve(null)),
     createProcess: (o) => {
       const proc = new StubProcess(o, opts.failSpawn?.includes(o.name) ?? false);
       procs.push(proc);
@@ -3409,4 +3418,96 @@ describe('a beforeStart that writes its own .env file', () => {
     await vi.waitFor(() => expect(second.stops).toBe(1), { timeout: 12_000, interval: 20 });
     expect(t.said('api')).toContain('.env changed, restarting...');
   }, 15_000);
+});
+
+describe('a port in use', () => {
+  const HELD = 'port 21001 is already in use by another program (pid 4242)';
+
+  test('fails the start before anything spawns: the service is stopped with why, and no exit is reported', async () => {
+    const checked: Array<[string, number]> = [];
+    const t = setup({
+      services: { api: { port: 21001 }, worker: {} },
+      portCheck: (service, port) => {
+        checked.push([service, port]);
+        return Promise.resolve(HELD);
+      },
+    });
+    const exits: unknown[] = [];
+    t.supervisor.on('exit', (...args) => exits.push(args));
+    t.supervisor.launchAll();
+    await until(() => expect(t.state('api')).toBe('crashed'));
+    // Only a service with a port is checked; the others start as ever.
+    expect(checked).toEqual([['api', 21001]]);
+    expect(t.of('api')).toHaveLength(0);
+    expect(t.state('worker')).toBe('running');
+    expect(t.said('api')).toEqual([`failed to start: ${HELD}`]);
+    expect(publicStatus(t.state('api')!)).toBe('stopped');
+    expect(t.supervisor.failure('api')).toBe(HELD);
+    expect(exits).toEqual([]);
+  });
+
+  test('is checked after beforeStart, and again on every start', async () => {
+    const order: string[] = [];
+    let held: string | null = HELD;
+    const r = recordingHooks(({ hook }) => void order.push(hook));
+    const t = setup({
+      services: { api: { port: 21001 } },
+      hooks: r.hooks,
+      events: r.events,
+      portCheck: () => {
+        order.push('port');
+        return Promise.resolve(held);
+      },
+    });
+    t.supervisor.launchAll();
+    await until(() => expect(t.supervisor.failure('api')).toBe(HELD));
+    expect(order).toEqual(['beforeStart', 'port']);
+    held = null;
+    await t.supervisor.restart('api');
+    expect(t.supervisor.failure('api')).toBeNull();
+    expect(t.state('api')).toBe('running');
+    expect(order.slice(2, 4)).toEqual(['beforeStart', 'port']);
+  });
+
+  test("never turns ready on the other program's healthcheck answer, so what waits on it doesn't start, until a start spawns it", async () => {
+    let held: string | null = HELD;
+    const t = setup({
+      services: {
+        db: { port: 21001, healthcheck: HC },
+        api: { deps: [{ service: 'db', wait: true }] },
+      },
+      portCheck: () => Promise.resolve(held),
+    });
+    t.supervisor.launchAll();
+    await until(() => expect(t.supervisor.failure('db')).toBe(HELD));
+    // Whatever holds the port answers the healthcheck.
+    t.answers.set('db', true);
+    await t.clock.advance(5000);
+    expect(t.readiness.isReady('db')).toBe(false);
+    expect(t.of('api')).toHaveLength(0);
+    expect(t.supervisor.blockedBy('api')).toBe(
+      `waiting for db, which failed to start: ${HELD}. Run stackctl service restart -s db once it is fixed; a change to stackctl.config.ts needs a new session`,
+    );
+    held = null;
+    await t.supervisor.restart('db');
+    await t.clock.advance(5000);
+    await until(() => expect(t.of('api')).toHaveLength(1));
+    expect(t.readiness.isReady('db')).toBe(true);
+  });
+
+  test('a stop while the port is checked spawns nothing', async () => {
+    let answer!: (refusal: string | null) => void;
+    const t = setup({
+      services: { api: { port: 21001 } },
+      portCheck: () => new Promise((resolve) => (answer = resolve)),
+    });
+    t.supervisor.launchAll();
+    await until(() => expect(answer).toBeTypeOf('function'));
+    expect(publicStatus(t.state('api')!)).toBe('waiting');
+    await t.supervisor.stop('api');
+    answer(null);
+    await t.clock.advance(100);
+    expect(t.of('api')).toHaveLength(0);
+    expect(t.state('api')).toBe('stopped');
+  });
 });

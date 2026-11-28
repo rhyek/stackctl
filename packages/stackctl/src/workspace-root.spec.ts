@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   WorkspaceNotFoundError,
+  inNestedWorkspace,
   locateWorkspace,
   needsNoWorkspace,
   resolveWorkspaceDirArg,
@@ -91,5 +92,27 @@ describe('needsNoWorkspace', () => {
     [['--workspace-dir', 'init', 'logs'], false],
   ])('%j', (args, expected) => {
     expect(needsNoWorkspace(['node', 'cli', ...args])).toBe(expected);
+  });
+});
+
+describe('inNestedWorkspace', () => {
+  test("a directory under a config of its own, a git worktree's, belongs to that workspace", () => {
+    const ws = workspace();
+    const worktree = path.join(ws, '.claude', 'worktrees', 'feat');
+    fs.mkdirSync(path.join(worktree, 'apps', 'web'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, 'stackctl.config.ts'), 'export default {};\n');
+    expect(inNestedWorkspace(ws, path.join(worktree, 'apps', 'web'))).toBe(true);
+    expect(inNestedWorkspace(ws, worktree)).toBe(true);
+    expect(inNestedWorkspace(ws, path.join(ws, '.claude', 'worktrees'))).toBe(false);
+  });
+
+  test("the workspace's own directories, and its own config's, are its own", () => {
+    const ws = workspace();
+    expect(inNestedWorkspace(ws, path.join(ws, 'a', 'b'))).toBe(false);
+    expect(inNestedWorkspace(ws, ws)).toBe(false);
+    // A config in a subdirectory that points `workspaceDir` at its parent.
+    fs.writeFileSync(path.join(ws, 'a', 'stackctl.config.ts'), 'export default {};\n');
+    expect(inNestedWorkspace(ws, path.join(ws, 'a', 'b'), path.join(ws, 'a'))).toBe(false);
+    expect(inNestedWorkspace(ws, path.join(ws, 'a', 'b'))).toBe(true);
   });
 });

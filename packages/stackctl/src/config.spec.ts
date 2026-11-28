@@ -3523,6 +3523,13 @@ describe('infra service port and route', () => {
     );
   });
 
+  test('rejects two application services on one port, naming both', () => {
+    const services = { api: { port: 3000 }, web: { port: () => 3000 } };
+    expect(() => defineConfig({ workspaceDir: ws, serviceRootDir: 'packages', services })).toThrow(
+      /the service web has port 3000, which is also the service api's — two things cannot listen on one port/,
+    );
+  });
+
   test('ignores a disabled service in the port checks: it claims no port', () => {
     expect(
       withServices({ mail: { enabled: false, port: 3000 } }, proxied).infra!['docker-compose']!
@@ -4100,7 +4107,8 @@ describe('services.<name>.env', () => {
       (name: string) =>
       ({ envs }: { envs: Record<string, string | undefined> }) => {
         seen[name] = { ...envs };
-        return 3000;
+        // A port of its own: two services may not share one.
+        return 3000 + names.indexOf(name);
       };
     return { seen, port: (name: string) => (names.includes(name) ? port(name) : undefined) };
   };

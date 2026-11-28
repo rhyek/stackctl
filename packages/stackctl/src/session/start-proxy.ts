@@ -7,7 +7,7 @@ import {
 import { proxyTlsFor } from '../dev-tls';
 import { currentProfile } from '../env-base';
 import { isProcessAlive } from '../process-info';
-import { isPortListening, readOtherProfilesRunning } from '../running';
+import { isPortInUse, readOtherProfilesRunning } from '../running';
 
 /**
  * Starts the loaded config's dev reverse proxy, or resolves `null` when it has none. Runs after
@@ -24,7 +24,7 @@ export async function startSessionDevReverseProxy(opts: {
     return null;
   }
   const root = getWorkspaceDir();
-  if (await isPortListening(proxy.port)) {
+  if (await isPortInUse(proxy.port)) {
     const others = [...readOtherProfilesRunning(root, currentProfile())]
       .filter(([, state]) => isProcessAlive(state.pid))
       .map(([profile]) => profile);

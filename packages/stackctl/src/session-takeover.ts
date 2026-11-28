@@ -25,6 +25,7 @@ import { pruneSessions } from './session-files';
 import { START_TIME_SLACK_MS } from './session-identity';
 import { HANDOFF_FORCE_KILL_MS } from './shutdown-timing';
 import { bounded } from './util';
+import { inNestedWorkspace, recordedConfigDir } from './workspace-root';
 
 // Taking over from this profile's previous session: the control port and the record, the orphans a
 // killed session left, and whatever in the workspace still holds a dev port. Also how a running
@@ -216,18 +217,25 @@ export interface PortHolder {
 /**
  * Which dev-port holders port freeing kills, and the line for each it leaves: one in the
  * workspace at `root` (a real path) is killed unless it, or its group, is a live other-profile
- * session's, or it is in `ownGroup`, which is left without a word. One outside the workspace, or
- * whose directory can't be read, is another program's.
+ * session's, or it is in `ownGroup`, which is left without a word. One outside the workspace, in
+ * a workspace `nested` in it (a git worktree under the repo), or whose directory can't be read, is
+ * another program's.
  */
 export function sortHolders(
   holders: readonly PortHolder[],
-  ctx: { root: string; ownGroup: number; others: OtherProfiles },
+  ctx: {
+    root: string;
+    ownGroup: number;
+    others: OtherProfiles;
+    nested?: (cwd: string) => boolean;
+  },
 ): { kill: number[]; messages: string[] } {
   const kill: number[] = [];
   const otherProfile: string[] = [];
   const foreign: string[] = [];
+  const nested = ctx.nested ?? (() => false);
   for (const { pid, cwd, group } of holders) {
-    const inside = cwd !== null && isInsideWorkspace(ctx.root, cwd);
+    const inside = cwd !== null && isInsideWorkspace(ctx.root, cwd) && !nested(cwd);
     // The session itself, wherever it runs; a group it holds, in the workspace.
     const profile =
       ctx.others.pids.get(pid) ??
@@ -474,11 +482,58 @@ export async function freeDevPorts(opts: {
     }),
   );
   const others = liveOtherProfiles(opts.root, opts.profile, groupOf);
-  const { kill, messages } = sortHolders(holders, { root: resolveRealPath(opts.root), ownGroup, others }); // oxfmt-ignore
+  const root = resolveRealPath(opts.root);
+  const configDir = resolveRealPath(recordedConfigDir() ?? root);
+  const nested = (cwd: string) => inNestedWorkspace(root, cwd, configDir);
+  const { kill, messages } = sortHolders(holders, { root, ownGroup, others, nested });
   for (const message of messages) {
     opts.onStatus(message);
   }
-  await killProcessTrees(kill, othersSpared(others, groupOf));
+  const killed = await killProcessTrees(kill, othersSpared(others, groupOf));
+  // Gone before a service is checked for its port, which a dying holder would still answer on.
+  const deadline = Date.now() + AFTER_KILL_MS;
+  await Promise.all(killed.map((pid) => goneBy(pid, deadline)));
+}
+
+/** Who holds a port: a live session of another profile, a service of this session, or neither. */
+export type PortHolderOwner =
+  | { kind: 'profile'; profile: string; pid: number }
+  | { kind: 'service'; service: string; pid: number }
+  | { kind: 'other'; pid: number | null };
+
+/**
+ * Who listens on `port`, for the message that refuses a service its port: a live session of the
+ * workspace's profiles other than `profile` (by its pid, or a process group it recorded or is
+ * in), one of `own`'s services (the process groups this session runs, by service), or another
+ * program, with its pid when it can be read (not on Windows, nor without `lsof` or `ss`).
+ */
+export async function portHolderOwner(opts: {
+  root: string;
+  profile: string;
+  port: number;
+  own?: ReadonlyMap<string, readonly number[]>;
+}): Promise<PortHolderOwner> {
+  const pids = (await listeningPids([opts.port])).filter(actionable);
+  const pid = pids[0];
+  if (pid === undefined) {
+    return { kind: 'other', pid: null };
+  }
+  const groupOf = new Map((await processTable('pgid')).map(({ pid: p, other }) => [p, other]));
+  const others = liveOtherProfiles(opts.root, opts.profile, groupOf);
+  for (const holder of pids) {
+    const group = groupOf.get(holder);
+    const profile =
+      others.pids.get(holder) ?? (group === undefined ? undefined : others.groups.get(group));
+    if (profile !== undefined) {
+      return { kind: 'profile', profile, pid: holder };
+    }
+    for (const [service, groups] of opts.own ?? []) {
+      if (groups.includes(holder) || (group !== undefined && groups.includes(group))) {
+        return { kind: 'service', service, pid: holder };
+      }
+    }
+  }
+  return { kind: 'other', pid };
 }
 
 // ---- Acquisition -------------------------------------------------------------------------------

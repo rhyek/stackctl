@@ -536,7 +536,8 @@ interface WaitOptions {
 /**
  * Follows the session's `/events` until every one of `wanted` is ready, the infra too unless
  * `infra` is false, and the session's own configured start hooks unless `session` is false.
- * Returns why it gave up — a service stopped, or never started because its `beforeStart` failed;
+ * Returns why it gave up — a service stopped, or never started because its `beforeStart` failed
+ * or its port was in use;
  * failed by its `afterStart` or `afterReady`, or waiting for one a start hook failed (with the
  * hook's error); the session's start failed; the session gone or silent; the deadline, with the
  * hook each service still runs — or `undefined` once all of it is ready.

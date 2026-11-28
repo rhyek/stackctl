@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.1
+
+### Fixes
+
+- **A service whose port something else already holds is refused, naming the holder**, rather
+  than started beside it. See [docs/config/services.md](docs/config/services.md#port).
+- **Taking over a session leaves alone a dev server running in a git worktree nested in the
+  repo.**
+
+### Breaking changes
+
+- **Two services with the same `port` are a config error.** Give one of them a different port.
+
 ## 0.12.0
 
 ### Features

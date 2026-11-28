@@ -48,7 +48,7 @@ reference page with the details.
 | `running`         | Its process is live. `ready.<name>` says whether it passes its healthcheck. |
 | `waiting`         | Held back by a service it waits for.                                       |
 | `restarting`      | On its way back up.                                                        |
-| `stopped`         | Not running: it exited, crashed or was never started. `status` prints why when its `beforeStart` failed. |
+| `stopped`         | Not running: it exited, crashed or was never started. `status` prints why when its `beforeStart` failed or its port was in use. |
 | `failed`          | Its process is live, but its [`afterStart` or `afterReady` failed](../config/lifecycle.md): never ready until restarted. `status` prints why. |
 | not a key         | Configured, but not part of this session.                                  |
 
