@@ -1,6 +1,9 @@
 {
   "js/ts.preferences.importModuleSpecifier": "project-relative",
   "js/ts.experimental.useTsgo": true,
+  "oxc.enable": true,
+  "oxc.enable.oxlint": true,
+  "oxc.enable.oxfmt": true,
   "editor.formatOnType": false,
   "editor.formatOnPaste": true,
   "editor.formatOnSave": true,

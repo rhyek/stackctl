@@ -15,6 +15,7 @@ import {
   lastLine,
   setUpCliWorkspace,
 } from './harness';
+import { testPort } from './ports';
 
 // `resolveEnv()`, called in this process, starts the CLI with its environment.
 withCliEnv();
@@ -415,7 +416,7 @@ describe('exec and run take a service', () => {
 
   test("exec api -- printenv PORT prints api's port", async () => {
     const result = await stackctl(['exec', 'api', '--', 'printenv', 'PORT']);
-    expect(result.stdout).toBe('21053');
+    expect(result.stdout).toBe(String(testPort('cliApi')));
   });
 
   test.each([
@@ -923,8 +924,8 @@ describe('resolveEnv()', () => {
     expect(env).toMatchObject({
       PRE_URL: 'x:21010',
       ROOT_DIR: ws,
-      PORT: '21051',
-      PUBLIC_ORIGIN: 'http://localhost:21051',
+      PORT: String(testPort('cliPortOnly')),
+      PUBLIC_ORIGIN: `http://localhost:${String(testPort('cliPortOnly'))}`,
       STACKCTL_PROFILE: 'development',
       STACKCTL_WORKSPACE_DIR: ws,
     });

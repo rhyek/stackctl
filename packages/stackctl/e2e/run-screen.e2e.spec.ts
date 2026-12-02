@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { WEB_SCRIPT } from './fixture';
+import { PORTS, WEB_SCRIPT } from './fixture';
 import type { Pty } from './pty';
 import { allRunning, expectTerminalRestored, fixtureWorkspace, startEveryService } from './suite';
 
@@ -70,7 +70,9 @@ test('the filter: f, terms, ⏎ applies them to the log; esc clears it', async (
     filtered.every((row) => row.includes('web')),
     filtered.join('\n'),
   ).toBe(true);
-  expect(filtered.join('\n')).toMatch(/\[web\s*\] web listening on 21082/);
+  expect(filtered.join('\n')).toMatch(
+    new RegExp(String.raw`\[web\s*\] web listening on ${String(PORTS.web)}`),
+  );
   // The term is drawn on the match background, in the text and in the label.
   expect(pty.raw(applied)).toMatch(
     // oxlint-disable-next-line no-control-regex -- the SGR sequences around the term

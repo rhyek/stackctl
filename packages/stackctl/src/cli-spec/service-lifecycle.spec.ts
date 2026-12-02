@@ -13,6 +13,7 @@ import {
   setUpCliWorkspace,
   start,
 } from './harness';
+import { testPort } from './ports';
 
 /** An application service's hooks, from the command line. See `harness.ts`. */
 setUpCliWorkspace('service-lifecycle');
@@ -48,7 +49,7 @@ describe("a service's hooks", () => {
         "  serviceDefaults: { rootDir: 'packages' },",
         '  services: {',
         // Its port is from stackctl's block in the port registry (21050–21099).
-        "    api: { healthcheck: 'http://127.0.0.1:21092/', lifecycle: {",
+        `    api: { healthcheck: 'http://127.0.0.1:${String(testPort('cliLifecycleApi'))}/', lifecycle: {`,
         "      beforeStart: (ctx) => { note(ctx, 'beforeStart'); if (process.env.FAIL_BEFORE_START) { throw new Error('no codegen'); } },",
         "      afterStart: (ctx) => note(ctx, 'afterStart'),",
         // With EXEC_AFTER_READY, it runs a command that takes long, and says, a moment after it is
@@ -76,7 +77,7 @@ describe("a service's hooks", () => {
         name: 'api',
         scripts: {
           dev: script(
-            "import('node:http').then((h) => h.createServer((q, r) => r.end('ok')).listen(21092)); console.log('api-up')",
+            `import('node:http').then((h) => h.createServer((q, r) => r.end('ok')).listen(${String(testPort('cliLifecycleApi'))})); console.log('api-up')`,
           ),
         },
       }),

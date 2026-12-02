@@ -12,5 +12,5 @@
     "declaration": true,
     "sourceMap": true
   },
-  "exclude": ["example"]
+  "exclude": ["node_modules", "example", ".claude/worktrees"]
 }

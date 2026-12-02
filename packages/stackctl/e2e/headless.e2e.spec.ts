@@ -21,7 +21,9 @@ test('headless with every service: the lines in order; SIGINT quits with exit 0'
   const session = await CliProcess.start(['--headless', '-s', 'api', '-s', 'web', '-s', 'worker'], {
     cwd: ws(),
   });
-  await session.waitForOutput(/\[web\s*\] web listening on 21082/);
+  await session.waitForOutput(
+    new RegExp(String.raw`\[web\s*\] web listening on ${String(PORTS.web)}`),
+  );
   await session.waitForOutput(/\[worker\s*\] worker listening on \d+/);
 
   // Two chains, each in order. Between them nothing is: web says it waits as soon as it is launched,
@@ -30,15 +32,15 @@ test('headless with every service: the lines in order; SIGINT quits with exit 0'
     [
       /\[stackctl\] \[INFO\] profile development \(default\)/,
       /\[api\s*\] started/,
-      /\[api\s*\] api listening on 21081/,
+      new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`),
     ],
     [
       /\[stackctl\] \[INFO\] profile development \(default\)/,
       /\[web\s*\] waiting for api\.\.\./,
-      /\[api\s*\] api listening on 21081/,
+      new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`),
       /\[web\s*\] api ready, starting\.\.\./,
       /\[web\s*\] started/,
-      /\[web\s*\] web listening on 21082/,
+      new RegExp(String.raw`\[web\s*\] web listening on ${String(PORTS.web)}`),
     ],
   ];
   for (const chain of chains) {
@@ -68,7 +70,9 @@ async function sessionServices(): Promise<string[]> {
 
 test('headless -t backend starts api and worker, not web', async () => {
   const session = await CliProcess.start(['--headless', '-t', 'backend'], { cwd: ws() });
-  await session.waitForOutput(/\[api\s*\] api listening on 21081/);
+  await session.waitForOutput(
+    new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`),
+  );
   await session.waitForOutput(/\[worker\s*\] worker listening on \d+/);
   expect(await sessionServices()).toEqual(['api', 'worker']);
   expect(session.stdout).not.toMatch(/\[web\s*\] started/);
@@ -87,7 +91,9 @@ test('headless -s . from inside apps/api starts api', async () => {
   const session = await CliProcess.start(['--headless', '-s', '.'], {
     cwd: path.join(ws(), 'apps', 'api'),
   });
-  await session.waitForOutput(/\[api\s*\] api listening on 21081/);
+  await session.waitForOutput(
+    new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`),
+  );
   expect(await sessionServices()).toEqual(['api']);
   session.child.kill('SIGINT');
   expect(await session.waitForExit()).toEqual({ code: 0, signal: null });
@@ -287,13 +293,13 @@ test('service restart, start and stop drive the detached session; with none they
 
 test('--kill-others takes over: the running session quits with exit 0, the new one runs until stop', async () => {
   const a = await CliProcess.start(['--headless', '-s', 'api'], { cwd: ws() });
-  await a.waitForOutput(/\[api\s*\] api listening on 21081/);
+  await a.waitForOutput(new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`));
   expect(sessionRecord(ws())?.pid).toBe(a.owned.pid);
 
   const b = await CliProcess.start(['--headless', '-s', 'api', '--kill-others'], { cwd: ws() });
   expect(await a.waitForExit()).toEqual({ code: 0, signal: null });
   expect(a.stdout).toMatch(/\[control \] \[INFO\] quit/);
-  await b.waitForOutput(/\[api\s*\] api listening on 21081/);
+  await b.waitForOutput(new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`));
   expect(b.stdout).toContain('closing previous session');
   expect(sessionRecord(ws())?.pid).toBe(b.owned.pid);
 

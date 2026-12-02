@@ -9,6 +9,10 @@ Monorepo for the published `stackctl` npm package.
 - `logo/` — the icon and its renders; see
   [`.claude/rules/project-wording.md`](.claude/rules/project-wording.md#the-icon).
 
+## Git workflow
+
+@~/Dev/synced-utils/docs/git-workflow.md
+
 ## Sample data is synthetic
 
 This is a public repository. Example log lines, fixtures, test inputs and doc snippets use
@@ -31,8 +35,11 @@ CI and `release.yaml` use the same command.
 - **Relative imports carry no extension** (`from './config'`); the build writes them out as
   `./config.js`. Node can't run the sources as they are: a script that imports `src/` needs a
   resolve hook, as `scripts/focus-preview.ts` has.
+- **An install builds the CLI** (the root `prepare`), so `stackctl` runs in a fresh checkout.
 - **`example/` links the package**, so a build reaches it at once: `pnpm build`, then
-  `cd example && pnpm dev`.
+  `cd example && pnpm dev`. It is an install of its own: `pnpm --dir example install` once in a
+  new checkout, before `pnpm lint`, whose type-aware rules read it. Its ports are its own env
+  files' and are never moved, so run it in one checkout at a time.
 
 ## Testing changes
 
@@ -46,8 +53,11 @@ pnpm test:e2e     # the real CLI on a pseudo-terminal; about 25 s, needs python3
 - **Tests that run the compiled CLI** build it themselves (`buildForTests`,
   `src/cli-spec/build.ts`), so they never need `dist/`.
 - **`pnpm test:e2e`** (`packages/stackctl/e2e/`) drives the picker, the run screen, quitting and
-  the sessions without a TTY, in a temp workspace of three services on ports 21080–21089.
-  `pnpm test` doesn't pick its files up (`*.e2e.spec.ts`); CI runs both.
+  the sessions without a TTY, in a temp workspace of three services. `pnpm test` doesn't pick its
+  files up (`*.e2e.spec.ts`); CI runs both.
+- **Every port the suites bind comes from `src/cli-spec/ports.ts`**, by name: `testPort('e2eApi')`.
+  A worktree moves them into a block of its own, so two can run the suites at once. Nothing else
+  in a spec writes a port number it binds.
 - **Infra, the dev reverse proxy and the `R` reset are checked by hand**: drive them through a
   pseudo-terminal with the `testing-behavior-with-pty` skill, against `example/`.
 
@@ -74,7 +84,8 @@ pnpm test:e2e     # the real CLI on a pseudo-terminal; about 25 s, needs python3
 One set of Markdown pages in `docs/`, read three ways:
 
 - **The site, https://stackctl.dev**: VitePress (`docs/.vitepress/config.ts` has the nav and
-  sidebar). `pnpm docs:dev` serves it on port 21070; `pnpm dev` runs it under stackctl itself.
+  sidebar). `pnpm dev` runs it under stackctl itself, the root `stackctl.config.ts`, on the ports
+  in `.env.development`; `stackctl --profile development show-config` prints where.
 - **`llms.txt`**: an index, the whole site in one file, and a Markdown copy of every page. A
   page's frontmatter `description` is its line in the index, so write it for an agent choosing
   what to read.
@@ -158,6 +169,12 @@ A merged pull request whose `CHANGELOG.md` has a new top `## X.Y.Z` heading **is
   otherwise. Rewording a released entry is fine.
 - **No entry means no release.** A change nobody using stackctl would notice (docs, tests,
   refactors, CI) adds none.
+- **After a merge, check what it shipped**, as the guide does for a deploy:
+  - **A release** (a new top heading): the merge commit's `release` run
+    (`gh run list --workflow release --branch main --limit 1`, then `gh run watch <id>
+    --exit-status`), then `npm view stackctl version` names it.
+  - **A docs change** (`docs/`, `logo/`, the root `package.json` or `pnpm-lock.yaml`): the
+    `docs` run the same way, then the changed page on https://stackctl.dev shows the change.
 
 ## Maintenance
 
