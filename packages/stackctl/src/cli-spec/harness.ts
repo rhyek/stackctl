@@ -8,6 +8,7 @@ import { processStartTime } from '../process-info';
 import { type Running, runCommand } from '../spawn';
 import { buildForTests } from './build';
 import { cliEnv } from './env';
+import { testPort } from './ports';
 
 /**
  * What the `cli-spec` files share. End-to-end: the real CLI, as a child process, against a
@@ -233,8 +234,8 @@ export function setUpCliWorkspace(name: string): void {
         "    slow: { healthcheck: 'http://127.0.0.1:9/' },",
         // Never started on its own, picked or not.
         '    manual: { autostart: false },',
-        '    portonly: { port: 21051 },',
-        '    api: { port: 21053 },',
+        `    portonly: { port: ${String(testPort('cliPortOnly'))} },`,
+        `    api: { port: ${String(testPort('cliApi'))} },`,
         '  },',
         '});',
         '',

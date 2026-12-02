@@ -8,22 +8,24 @@
   "scripts": {
     "build": "pnpm --filter stackctl build && pnpm docs:package",
     "lint": "oxlint --disable-nested-config && oxfmt --check --disable-nested-config && node maintenance/scripts/format-docs-snippets.ts --check",
+    "lint:fix": "oxlint --fix --disable-nested-config",
     "focus": "pnpm --filter stackctl focus",
     "palette": "pnpm --filter stackctl palette",
     "test:types": "vitest run --project types",
     "format": "oxfmt --disable-nested-config && node maintenance/scripts/format-docs-snippets.ts",
-    "prepare": "simple-git-hooks",
+    "format:check": "oxfmt --check --disable-nested-config",
+    "prepare": "simple-git-hooks && (pnpm --filter stackctl build >/dev/null || echo 'prepare: the stackctl build failed: run pnpm build to see why' >&2)",
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
-    "typecheck": "tsc -p packages/stackctl/tsconfig.json --noEmit",
     "dev": "stackctl",
-    "docs:dev": "vitepress dev docs --port 21070 --strictPort",
+    "docs:dev": "vitepress dev docs --port \"$PORT\" --strictPort",
     "docs:build": "vitepress build docs",
     "docs:package": "vitepress build docs && node maintenance/scripts/package-docs.ts",
-    "docs:preview": "vitepress preview docs --port 21070 --strictPort"
+    "docs:preview": "stackctl --profile development exec -- sh -c 'vitepress preview docs --port \"$DOCS_PORT\" --strictPort'",
+    "refresh": "pnpm install"
   },
   "simple-git-hooks": {
-    "pre-commit": "pnpm lint-staged"
+    "pre-commit": "pnpm lint-staged && pnpm -r --include-workspace-root --if-present typecheck"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

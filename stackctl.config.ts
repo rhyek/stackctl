@@ -1,22 +1,30 @@
 import { defineConfig } from 'stackctl';
 
 // stackctl runs its own docs site: `pnpm dev` starts VitePress behind the dev reverse proxy, at
-// http://docs.localhost:21072.
+// http://docs.localhost:<DEV_REVERSE_PROXY_PORT>. Its ports are in `.env.development`.
 //
 // With a TLS terminator serving a real domain in front of the proxy (docs/config/reverse-proxy.md,
 // "Behind a TLS terminator"), name the domain as ROOT_DOMAIN in `.env.development.local`, and the
-// site is at https://docs.<ROOT_DOMAIN> instead.
-
-// From stackctl's block in the port registry (21050–21099), beside the docs site's own 21070.
-const PROXY_PORT = 21072;
+// site is at https://docs.<ROOT_DOMAIN> instead. A worktree of this repo gets ports of its own
+// (`.env.<profile>.worktree`, which sets STACKCTL_WORKTREE) and serves on localhost, since the
+// domain reaches only the main checkout.
 
 export default defineConfig({
+  env: {
+    additionalFiles: ({ profile }) => [
+      { file: `.env.${profile}.worktree`, after: '.env.<profile>.local' },
+    ],
+  },
   reverseProxy: {
-    port: PROXY_PORT,
+    port: ({ envs }) => Number(envs.DEV_REVERSE_PROXY_PORT),
     publicAddress: ({ envs }) =>
-      envs.ROOT_DOMAIN
+      envs.ROOT_DOMAIN && !envs.STACKCTL_WORKTREE
         ? { domain: envs.ROOT_DOMAIN, scheme: 'https' }
-        : { domain: 'localhost', scheme: 'http', port: PROXY_PORT },
+        : {
+            domain: 'localhost',
+            scheme: 'http',
+            port: Number(envs.DEV_REVERSE_PROXY_PORT),
+          },
     routes: [{ subdomain: 'docs', service: 'docs' }],
   },
   services: {
@@ -24,7 +32,7 @@ export default defineConfig({
     docs: {
       dir: '.',
       command: 'docs:dev',
-      port: 21070,
+      port: ({ envs }) => Number(envs.DOCS_PORT),
       // VitePress compiles the first page it is asked for.
       healthcheck: { url: '/', timeout: 5000 },
       urls: [''],

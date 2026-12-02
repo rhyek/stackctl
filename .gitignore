@@ -30,7 +30,14 @@ docs/.vitepress/cache/
 # left behind when a VitePress build is interrupted
 docs/.vitepress/config.ts.timestamp-*
 
-# Claude Code's settings for one machine
+# Claude Code's settings and preview servers for one machine
 .claude/settings.local.json
+.claude/launch.json
 
 CLAUDE.local.md
+
+# Worktrees (the git workflow's `.claude/worktrees/<name>`), and the env files each one's hook
+# writes: its port shift and its moved ports. Anchored to the root, so a worktree still lints and
+# formats its own files.
+/.claude/worktrees/
+.env*.worktree

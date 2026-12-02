@@ -37,7 +37,9 @@ test('a startup failure stays on screen; one Ctrl+C quits with exit 1', async ()
   });
   // The reason is in the log, and the footer has the service still pending and only the log's
   // keys.
-  await pty.waitFor(/\[stackctl\] \[ERROR\] .*EADDRINUSE.*21085/);
+  await pty.waitFor(
+    new RegExp(String.raw`\[stackctl\] \[ERROR\] .*EADDRINUSE.*${String(PORTS.pinnedControl)}`),
+  );
   expect(pty.text()).toMatch(/○ api\s*\nlogs: \/ filter {2}c clear {2}│ {2}\^c quit/);
   expect(pty.text()).not.toContain('r restart');
   // Nothing more started.

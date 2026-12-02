@@ -7,20 +7,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { testPort } from '../src/cli-spec/ports';
 import { buildDir, packageDir } from './cli';
 
-/**
- * The ports the fixture uses, from stackctl's block in the port registry (21050–21099): 21080–21089,
- * which no spec and not the example use.
- */
+/** The ports the fixture uses: ten of its own (`src/cli-spec/ports.ts`), which no other suite uses. */
 export const PORTS = {
-  api: 21081,
-  web: 21082,
+  api: testPort('e2eApi'),
+  web: testPort('e2eWeb'),
   /** The control API's port when a test pins it (`E2E_API_PORT`). */
-  pinnedControl: 21085,
+  pinnedControl: testPort('e2eControl'),
 } as const;
 
-export const FIXTURE_PORTS = Array.from({ length: 10 }, (_, i) => 21080 + i);
+export const FIXTURE_PORTS = Array.from({ length: 10 }, (_, i) => testPort('e2eFirst') + i);
 
 const CONFIG = `import fs from 'node:fs';
 import { defineConfig } from 'stackctl';

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { PORTS } from './fixture';
 import { Pty } from './pty';
 import { allRunning, expectTerminalRestored, fixtureWorkspace } from './suite';
 
@@ -70,9 +71,9 @@ test('the picker starts what was chosen, and the run screen shows the startup, t
   const order = [
     'api: runtime dep of web',
     /\[web\s*\] waiting for api\.\.\./,
-    /\[api\s*\] api listening on 21081/,
+    new RegExp(String.raw`\[api\s*\] api listening on ${String(PORTS.api)}`),
     /\[web\s*\] api ready, starting\.\.\./,
-    /\[web\s*\] web listening on 21082/,
+    new RegExp(String.raw`\[web\s*\] web listening on ${String(PORTS.web)}`),
   ].map((needle) => log.search(needle));
   expect(
     order.every((at) => at >= 0),

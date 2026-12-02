@@ -1,0 +1,11 @@
+# The gitignored files a new worktree copies from the main checkout
+# (~/Dev/synced-utils/docs/git-workflow.md, Worktrees): the env files and the `.local` link to
+# Dropbox, and my local Claude files.
+.env*
+/.local
+/CLAUDE.local.md
+/.claude/settings.local.json
+/.claude/launch.json
+# The notes folders, written to the main checkout's copy from any worktree.
+/maintenance/docs/superpowers/
+/.superpowers/

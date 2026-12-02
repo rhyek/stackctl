@@ -82,7 +82,8 @@ Then check what it wrote:
 - **Check the changelog first.** A change a stackctl user would notice needs an entry in
   `CHANGELOG.md` (see the repo's CLAUDE.md). If it is missing, say so and ask; don't commit
   without it, and don't write it unasked.
-- **One commit**, the change and its recordings together. Follow the subjects in `git log`: an
-  imperative sentence in plain words, no prefix. The body says what changed and why, wrapped at
-  72 columns.
+- **One commit**, the change and its recordings together, on the worktree's branch. Its subject
+  says what it does in plain words; it never reaches `main`, where the pull request's title, a
+  Conventional Commit, is the commit (the git workflow guide's _The pull request_). The body says
+  what changed and why, wrapped at 72 columns.
 - **Don't push.** Report the commit and the recordings it carries.

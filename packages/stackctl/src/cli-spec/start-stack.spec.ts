@@ -18,6 +18,7 @@ import {
   lastLine,
   setUpCliWorkspace,
 } from './harness';
+import { testPort } from './ports';
 
 /** `startStack()`, the SDK's way to start a stack, and `stackctl wait`. See `harness.ts`. */
 setUpCliWorkspace('start-stack');
@@ -111,8 +112,8 @@ describe('startStack()', () => {
     expect(stack).toMatchObject({ session: 'started', profile: 'development', profileSource: 'default', domain: null, services: ['wide'] }); // oxfmt-ignore
     // Every configured service's origin, selected or not.
     expect(stack.origins).toEqual({
-      api: 'http://localhost:21053',
-      portonly: 'http://localhost:21051',
+      api: `http://localhost:${String(testPort('cliApi'))}`,
+      portonly: `http://localhost:${String(testPort('cliPortOnly'))}`,
     });
     const status = await stack.control.query.status();
     expect(status).toMatchObject({ ready: { wide: true }, sessionReady: true });

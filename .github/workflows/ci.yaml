@@ -56,6 +56,9 @@ jobs:
       # The root lint covers `example/` too.
       - run: pnpm lint
 
+      # Every package's own `typecheck`, as the pre-commit hook runs it.
+      - run: pnpm -r --include-workspace-root --if-present typecheck
+
       # Type-level assertions (`*.test-d.ts`), which only the type checker enforces.
       - run: pnpm test:types
 
@@ -102,8 +105,10 @@ jobs:
             pnpm test --project "$SUITE"
           fi
 
-  # The required status check: passes only when every job above did. It runs always, cancelled
-  # runs included, so it fails rather than being skipped, which a required check would let through.
+  # The one required status check for merging into `main` (.github/rulesets/main.json). It waits
+  # for every other job in this workflow and passes when each one succeeded or skipped itself, so
+  # a job can be added, split or given an `if:` without touching the ruleset. It runs always,
+  # cancelled runs included, so it reports a failure rather than being skipped itself.
   check:
     needs: [lint, test]
     if: always()
@@ -114,8 +119,11 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "::error::a job did not succeed: $RESULTS"
-              exit 1
-            fi
+            case "$result" in
+              success | skipped) ;;
+              *)
+                echo "::error::a job did not pass: $RESULTS"
+                exit 1
+                ;;
+            esac
           done

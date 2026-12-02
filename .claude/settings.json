@@ -11,6 +11,70 @@
             "statusMessage": "Checking the docs' recordings"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/prepare-personal-git-workflow/scripts/worktree.ts\" hook guard"
+          }
+        ]
+      }
+    ],
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/prepare-personal-git-workflow/scripts/worktree.ts\" hook create",
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "WorktreeRemove": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/prepare-personal-git-workflow/scripts/worktree.ts\" hook remove",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/prepare-personal-git-workflow/scripts/worktree.ts\" hook session-start",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/prepare-personal-git-workflow/scripts/worktree.ts\" hook subagent-stop"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "EnterWorktree|ExitWorktree",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/prepare-personal-git-workflow/scripts/worktree.ts\" hook post-tool",
+            "timeout": 600
+          }
+        ]
       }
     ]
   }
