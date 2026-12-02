@@ -52,7 +52,8 @@ Requires Node.js 26.12.1 or newer, on macOS or Linux.
 import { defineConfig } from 'stackctl';
 
 export default defineConfig({
-  serviceRootDir: 'apps', // each service lives at apps/<name>
+  // each service lives at apps/<name>
+  serviceDefaults: { rootDir: 'apps' },
   services: {
     api: {
       // read from api's .env files, and given to the process as PORT

@@ -13,7 +13,7 @@ type Services = Record<string, Record<string, unknown>>;
 /** Registers `services` (and `infra`) as the loaded config, as a config file would. */
 function load(services: Services, infra?: Record<string, unknown>): void {
   defineConfig({
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     ...(infra ? { infra } : {}),
     services,
   } as unknown as Parameters<typeof defineConfig>[0]);

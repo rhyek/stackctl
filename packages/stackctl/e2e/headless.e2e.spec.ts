@@ -178,6 +178,62 @@ const servicePids = (name: string) => {
   }
 };
 
+test.each([
+  ['exec', 'a command'],
+  ['run', 'its dev script'],
+  ['unawaited', 'a command it does not wait for'],
+])(
+  'a service a `command` callback runs with %s (%s): started, restarted, stopped, and ended with the session',
+  async (how) => {
+    const env = { E2E_WORKER_CALLBACK: how };
+    const session = await CliProcess.start(['--headless', '-s', 'worker'], { cwd: ws(), env });
+    await session.waitForOutput(/\[worker\s*\] callback: session/);
+    await session.waitForOutput(/\[worker\s*\] worker listening on \d+/);
+    const [before] = servicePids('worker');
+    expect(before).toBeDefined();
+
+    const restart = await runCli(['service', 'restart', '-s', 'worker'], { cwd: ws(), env });
+    expect(restart.exit, restart.stderr).toEqual({ code: 0, signal: null });
+    await session.waitForOutput(/\[worker\s*\] callback: restart/);
+    await until(
+      () => {
+        const pids = servicePids('worker');
+        return pids.length === 1 && pids[0] !== before;
+      },
+      10_000,
+      () =>
+        `worker's processes: ${servicePids('worker').join(', ')}, before the restart ${String(before)}`,
+    );
+    expect(isProcessAlive(before!)).toBe(false);
+
+    // A stop reaches the server as SIGTERM, which it exits on: well inside the 10 s after which
+    // a process that is still running would be killed.
+    const [running] = servicePids('worker');
+    const asked = Date.now();
+    const stop = await runCli(['service', 'stop', '-s', 'worker'], { cwd: ws(), env });
+    expect(stop.exit, stop.stderr).toEqual({ code: 0, signal: null });
+    await until(
+      () => servicePids('worker').length === 0,
+      5_000,
+      () => `worker still runs: ${servicePids('worker').join(', ')}`,
+    );
+    expect(Date.now() - asked).toBeLessThan(5_000);
+    expect(isProcessAlive(running!)).toBe(false);
+
+    // And so does the session quitting.
+    const start = await runCli(['service', 'start', '-s', 'worker'], { cwd: ws(), env });
+    expect(start.exit, start.stderr).toEqual({ code: 0, signal: null });
+    await until(
+      () => servicePids('worker').length === 1,
+      10_000,
+      () => 'worker never started again',
+    );
+    session.child.kill('SIGINT');
+    expect(await session.waitForExit()).toEqual({ code: 0, signal: null });
+    expect(servicePids('worker')).toEqual([]);
+  },
+);
+
 test('service restart, start and stop drive the detached session; with none they fail', async () => {
   const ci = { CI: '1' };
   track({

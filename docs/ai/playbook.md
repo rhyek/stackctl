@@ -235,7 +235,7 @@ To add a service to stackctl:
    equivalent script under another name (`start:dev`, `serve`), rename it to `dev` and fix the
    references, or set `command`.
 2. **Add a key to `services`** in `stackctl.config.ts`. The key is its name, and its directory
-   is `<serviceRootDir>/<key>`:
+   is `<rootDir>/<key>`, under `serviceDefaults.rootDir`:
 
 ```ts
 'my-service': {

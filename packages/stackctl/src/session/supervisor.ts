@@ -47,17 +47,16 @@ import type { ServiceGroups } from '../service-usage';
 import { COMMAND_END_GRACE_MS } from '../spawn';
 import { sessionTrustFile } from '../trust-file';
 import { callEach } from '../util';
+import { CallbackProcess } from './callback-process';
 import type { LogStore } from './log-store';
 import { waitsFor } from './plan';
 import { heldPortRefusal } from './port-check';
 import { type Clock, type Readiness, systemClock } from './readiness';
 import {
   ChildRecords,
-  type ProcessExit,
-  type ProcessState,
   ServiceProcess,
-  type ServiceProcessEvents,
   type ServiceProcessOptions,
+  type SupervisedProcess,
 } from './service-process';
 import type { LogLabel, SessionPlan } from './types';
 
@@ -120,17 +119,7 @@ export interface ServiceStatus {
   hook: keyof ServiceCallbacks | null;
 }
 
-/** What the Supervisor needs of a process: what {@link ServiceProcess} does. */
-export interface SupervisedProcess {
-  readonly state: ProcessState;
-  readonly pid: number | null;
-  readonly exitCode: number | null;
-  start(): void;
-  stop(): Promise<ProcessExit>;
-  kill(): void;
-  on(event: 'state', listener: (...args: ServiceProcessEvents['state']) => void): unknown;
-  on(event: 'exit', listener: (...args: ServiceProcessEvents['exit']) => void): unknown;
-}
+export type { SupervisedProcess };
 
 /**
  * What a {@link Supervisor} emits. `change` fires on every change of what
@@ -857,8 +846,8 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
   groups(): ServiceGroups {
     const groups = new Map<string, number[]>();
     for (const [proc, name] of this.live) {
-      if (proc.pid !== null) {
-        groups.set(name, [...(groups.get(name) ?? []), proc.pid]);
+      if (proc.pids.length > 0) {
+        groups.set(name, [...(groups.get(name) ?? []), ...proc.pids]);
       }
     }
     return groups;
@@ -1034,7 +1023,7 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
         this.readiness.releaseReady(name, true);
       }
     }
-    const proc = this.spawn(svc, this.hooks?.has(name, 'beforeStart') ?? false);
+    const proc = this.spawn(svc, this.hooks?.has(name, 'beforeStart') ?? false, trigger, data);
     spawned?.();
     await this.afterStart(svc, proc, run, turn, trigger, data);
     if (proc) {
@@ -1290,31 +1279,30 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
   }
 
   /**
-   * Spawns the service's dev process; the process, or `null` when none was made. `afterHook`: a
-   * `beforeStart` ran before it, so what the files read as now is kept, for {@link watchEnv}.
+   * Spawns the service's dev process, for the start `trigger` caused, with `data`; the process,
+   * or `null` when none was made. `afterHook`: a `beforeStart` ran before it, so what the files
+   * read as now is kept, for {@link watchEnv}.
    */
-  private spawn(svc: Service, afterHook = false): SupervisedProcess | null {
+  private spawn(
+    svc: Service,
+    afterHook: boolean,
+    trigger: ServiceStartTrigger,
+    data: Record<string, unknown>,
+  ): SupervisedProcess | null {
     if (svc.proc) {
       return null;
     }
     const { config } = svc;
     const name = config.name;
-    let spec: ExecSpec;
+    let make: () => SupervisedProcess;
     try {
-      spec = this.devExec(config);
+      make = this.processMaker(svc, trigger, data);
     } catch (err) {
       // Its environment couldn't be built: it ends as a spawn that failed does.
       this.failStart(svc, (err as Error).message);
       return null;
     }
-    const proc: SupervisedProcess = this.createProcess({
-      name,
-      command: commandLine(spec.cmd, spec.args),
-      cwd: config.resolvedDir,
-      env: spec.env,
-      onLine: (text, isError) => this.line(svc, proc, text, isError),
-      records: this.records,
-    });
+    const proc = make();
     svc.proc = proc;
     svc.exitCode = null;
     svc.failure = null;
@@ -1714,12 +1702,62 @@ export class Supervisor extends EventEmitter<SupervisorEvents> {
    * `lifecycle` hooks get as `envs`. Throws when the `.env` files can't be resolved.
    */
   processEnv(config: AnyServiceConfig): NodeJS.ProcessEnv {
-    return definesDevScript(config) ? this.devExec(config).env : this.envFor(config);
+    // A `command` callback's commands each get what they need: `run` adds a script's.
+    return config.command?.kind === 'script' && definesDevScript(config)
+      ? this.devExec(config).env
+      : this.envFor(config);
   }
 
-  /** How the service's dev process is run: its dev script, with its environment. */
+  /**
+   * What makes the service's dev process: its dev script as one process, or its `command`
+   * callback, which runs each of its commands as a process of its own. Throws when its
+   * environment, or the callback's context, can't be built.
+   */
+  private processMaker(
+    svc: Service,
+    trigger: ServiceStartTrigger,
+    data: Record<string, unknown>,
+  ): () => SupervisedProcess {
+    const { config } = svc;
+    const name = config.name;
+    const command = config.command;
+    if (command?.kind !== 'callback') {
+      const spec = this.devExec(config);
+      return () => {
+        const proc: SupervisedProcess = this.createProcess({
+          name,
+          command: commandLine(spec.cmd, spec.args),
+          cwd: config.resolvedDir,
+          env: spec.env,
+          onLine: (text, isError) => this.line(svc, proc, text, isError),
+          records: this.records,
+        });
+        return proc;
+      };
+    }
+    if (!this.hooks) {
+      throw new Error('its `command` callback needs the config, and none is loaded');
+    }
+    const context = this.hooks.context(name, trigger, data);
+    const env = this.envFor(config);
+    return () =>
+      new CallbackProcess({
+        name,
+        cwd: config.resolvedDir,
+        env,
+        call: (io) => command.run({ ...context, ...io }),
+        script: (script, args, from) => scriptExec(config, script, args, from),
+        // A command's output is the service's: through its formatter.
+        onLine: (text, isError) => this.output(svc, text, isError),
+        onStatus: (text, isError) => this.status(svc, isError ? chalk.red(text) : text, isError),
+        records: this.records,
+        createProcess: this.createProcess,
+      });
+  }
+
+  /** How the service's dev process is run: its dev script (`dev` unless it names one), with its environment. */
   private devExec(config: AnyServiceConfig): ExecSpec {
-    return scriptExec(config, getDevScript(config), [], this.envFor(config));
+    return scriptExec(config, getDevScript(config) ?? 'dev', [], this.envFor(config));
   }
 
   /** What the `.env` files a service's environment is read from read as now, as one string. */

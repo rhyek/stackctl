@@ -34,14 +34,18 @@ function docker(dbState: { State: string; ExitCode?: number }): Exec {
 
 describe('runSessionInfra', () => {
   test('is undefined when the config declares no infra', async () => {
-    defineConfig({ workspaceDir: ws, serviceRootDir: 'packages', services: { web: {} } });
+    defineConfig({
+      workspaceDir: ws,
+      serviceDefaults: { rootDir: 'packages' },
+      services: { web: {} },
+    });
     expect(await runSessionInfra()).toBeUndefined();
   });
 
   test('brings everything up and returns the services; what it printed goes out as events', async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: {
         'docker-compose': {
           services: { db: { lifecycle: { afterReady: ({ log }) => log('2 migrations applied') } } },
@@ -74,7 +78,7 @@ describe('runSessionInfra', () => {
   test("its callbacks see the session's start as their trigger", async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: {
         'docker-compose': {
           services: {
@@ -112,7 +116,7 @@ describe('runSessionInfra', () => {
     };
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       infra: {
         'docker-compose': {
@@ -143,7 +147,7 @@ describe('runSessionInfra', () => {
   test("a hook's commands run on the signal it is handed: the session's hard kill kills them", async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: {
         'docker-compose': {
           services: {
@@ -181,7 +185,7 @@ describe('runSessionInfra', () => {
   test("carries a service's resolved urls, for the footer", async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'example.test', scheme: 'http', port: 4000 },
@@ -199,7 +203,7 @@ describe('runSessionInfra', () => {
   test('throws when a service does not come up, naming it and why', async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: { 'docker-compose': {} },
       services: { web: {} },
     });
@@ -213,7 +217,7 @@ describe('runSessionInfra', () => {
   test("a failed callback's error carries what the callback printed, so the reason is visible", async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: {
         'docker-compose': {
           services: {
@@ -246,7 +250,7 @@ describe('runSessionInfra', () => {
   test('keeps only the tail of a long output', async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: {
         'docker-compose': {
           services: {

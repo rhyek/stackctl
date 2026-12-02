@@ -17,7 +17,13 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const app = (name: string, over: Partial<AnyServiceConfig> = {}) =>
-  ({ name, dir: name, resolvedDir: dir, ...over }) as AnyServiceConfig;
+  ({
+    name,
+    dir: name,
+    resolvedDir: dir,
+    command: { kind: 'script', name: 'dev', watches: true },
+    ...over,
+  }) as AnyServiceConfig;
 
 const client = {} as ControlClient;
 

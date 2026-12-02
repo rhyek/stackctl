@@ -131,11 +131,15 @@ export function definesScript(pkg: AnyServiceConfig, script: string): boolean {
 
 /**
  * Whether stackctl can run this package as a dev process — the single "is it startable?" check
- * (used for the picker and the session's `canDev`). `command: null` opts out explicitly;
- * otherwise the package must expose its dev script/target.
+ * (used for the picker and the session's `canDev`). `command: null` opts out explicitly; a
+ * `command` callback runs whatever it likes, so it always can; otherwise the package must expose
+ * its dev script/target.
  */
 export function definesDevScript(pkg: AnyServiceConfig): boolean {
-  return pkg.command !== null && definesScript(pkg, getDevScript(pkg));
+  if (pkg.command === null) {
+    return false;
+  }
+  return pkg.command.kind === 'callback' || definesScript(pkg, pkg.command.name);
 }
 
 export function makeTargetsOf(pkg: AnyServiceConfig): string[] {

@@ -102,7 +102,7 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(ws, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n");
   fs.writeFileSync(
     path.join(ws, 'stackctl.config.ts'),
-    "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceRootDir: 'packages', services: { web: {}, worker: {} } });\n",
+    "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, worker: {} } });\n",
   );
   const standIn = path.join(ws, 'node_modules', 'stackctl');
   fs.mkdirSync(standIn, { recursive: true });

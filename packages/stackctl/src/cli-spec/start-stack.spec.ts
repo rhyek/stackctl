@@ -280,7 +280,7 @@ setInterval(() => {}, 1e9);
       fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n");
       fs.writeFileSync(
         path.join(dir, 'stackctl.config.ts'),
-        "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceRootDir: 'packages', services: { tell: {} } });\n", // oxfmt-ignore
+        "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { tell: {} } });\n", // oxfmt-ignore
       );
       const standIn = path.join(dir, 'node_modules', 'stackctl');
       fs.mkdirSync(standIn, { recursive: true });
@@ -323,7 +323,7 @@ setInterval(() => {}, 1e9);
       const entries = Object.entries(services).map(([name, { autostart }]) => `${name}: ${autostart === undefined ? '{}' : `{ autostart: ${String(autostart)} }`}`); // oxfmt-ignore
       fs.writeFileSync(
         path.join(dir, 'stackctl.config.ts'),
-        `import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceRootDir: 'packages', services: { ${entries.join(', ')} } });\n`, // oxfmt-ignore
+        `import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { ${entries.join(', ')} } });\n`, // oxfmt-ignore
       );
       const standIn = path.join(dir, 'node_modules', 'stackctl');
       fs.mkdirSync(standIn, { recursive: true });

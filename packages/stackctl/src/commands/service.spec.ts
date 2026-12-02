@@ -37,6 +37,7 @@ const app = (name: string, over: Partial<AnyServiceConfig> = {}) =>
     dir: `apps/${name}`,
     resolvedDir: path.join(dir, 'apps', name),
     tags: [],
+    command: { kind: 'script', name: 'dev', watches: true },
     ...over,
   }) as AnyServiceConfig;
 

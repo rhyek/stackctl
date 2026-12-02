@@ -20,7 +20,7 @@ describe('state + persistence', () => {
   };
 
   test("saves the selection in the profile's own folder", () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {} } });
     const file = path.join(getStateDir(), 'profiles', 'development', 'selection.json');
     fs.rmSync(file, { force: true });
     saveSelection(['web']);
@@ -32,7 +32,7 @@ describe('state + persistence', () => {
   const clearSelection = () => fs.rmSync(selectionPath(), { force: true });
 
   test('round-trips the saved selection', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {}, backend: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, backend: {} } });
     clearSelection();
     expect(savedNames()).toBeNull();
     saveSelection(['web', 'backend']);
@@ -44,7 +44,7 @@ describe('state + persistence', () => {
   // A saved selection outlives package renames. A name that no longer exists must never reach
   // the picker or `findService` (which throws), and must never be written back.
   test('drops saved names that are not current packages, keeping the valid ones', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {}, api: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, api: {} } });
     fs.writeFileSync(selectionPath(), JSON.stringify(['@old/name', 'web']));
     expect(savedNames()).toEqual(['web']);
     // and the file itself is pruned, so the stale name doesn't linger until the next save
@@ -53,10 +53,10 @@ describe('state + persistence', () => {
   });
 
   test('never saves a name that is not a current package', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {}, api: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, api: {} } });
     saveSelection(['web', 'api']);
     // The config renames `api` → `backend`; the next run saves what it ran with.
-    defineConfig({ serviceRootDir: 'packages', services: { web: {}, backend: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, backend: {} } });
     saveSelection(savedNames() ?? []);
     expect(JSON.parse(fs.readFileSync(selectionPath(), 'utf8'))).toEqual(['web']); // oxfmt-ignore
     saveSelection(['web', 'api']);
@@ -65,7 +65,7 @@ describe('state + persistence', () => {
   });
 
   test('readSelection separates current names from stale ones, pruning the file', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {}, api: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, api: {} } });
     fs.writeFileSync(selectionPath(), JSON.stringify(['@old/name', 'web', '@gone/too']));
     expect(readSelection()).toEqual({ names: ['web'], stale: ['@old/name', '@gone/too'] });
     expect(savedNames()).toEqual(['web']);
@@ -76,7 +76,7 @@ describe('state + persistence', () => {
   // Renamed package keys must never stop stackctl from running: a stale saved name sends the
   // TUI back to the picker (known names preselected) instead of skipping it on --last-answers.
   test('a stale saved name forces the picker even with --last-answers, preselecting the rest', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {}, api: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, api: {} } });
     fs.writeFileSync(selectionPath(), JSON.stringify(['@old/name', 'web'])); // oxfmt-ignore
     expect(initialPhaseFor({ packages: [], lastAnswers: true })).toEqual({
       type: 'package-select',
@@ -99,7 +99,7 @@ describe('state + persistence', () => {
   });
 
   test('--last-answers without a picker refuses a selection with stale names, naming them', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { web: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {} } });
     fs.writeFileSync(selectionPath(), JSON.stringify(['@old/name', 'web'])); // oxfmt-ignore
     expect(resolveSelectedNames({ service: [], lastAnswers: true }, '--headless')).toEqual({
       error:

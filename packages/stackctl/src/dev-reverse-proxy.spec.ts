@@ -631,7 +631,7 @@ describe('domain aliases', () => {
     const web = await upstream('web');
     const docs = await upstream('docs');
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: [ROOT, ALIAS], scheme: 'https' },
@@ -2120,7 +2120,7 @@ describe('infra services', () => {
 describe('routesFromConfig', () => {
   test("resolves each entry's names: a package, an enabled infra service, a disabled one", () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: ROOT, scheme: 'http', port: 4000 },
@@ -2158,10 +2158,10 @@ describe('routesFromConfig', () => {
 
   test('is empty without routes, or without a proxy block', () => {
     expect(
-      routesFromConfig(defineConfig({ serviceRootDir: 'packages', reverseProxy: { port: 4000 }, services: { web: { port: 3000 } } })), // oxfmt-ignore
+      routesFromConfig(defineConfig({ serviceDefaults: { rootDir: 'packages' }, reverseProxy: { port: 4000 }, services: { web: { port: 3000 } } })), // oxfmt-ignore
     ).toEqual([]);
     expect(
-      routesFromConfig(defineConfig({ serviceRootDir: 'packages', services: { web: { port: 3000 } } })), // oxfmt-ignore
+      routesFromConfig(defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: { port: 3000 } } })), // oxfmt-ignore
     ).toEqual([]);
   });
 

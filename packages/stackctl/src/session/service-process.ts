@@ -33,6 +33,21 @@ export type ServiceProcessEvents = {
   exit: [exit: ProcessExit];
 };
 
+/** What the Supervisor needs of a process: what {@link ServiceProcess} does. */
+export interface SupervisedProcess {
+  readonly state: ProcessState;
+  /** Its pid, which is also its group's id; `null` when it has none. */
+  readonly pid: number | null;
+  /** Every process group it has: one for a {@link ServiceProcess}, with a pid. */
+  readonly pids: readonly number[];
+  readonly exitCode: number | null;
+  start(): void;
+  stop(): Promise<ProcessExit>;
+  kill(): void;
+  on(event: 'state', listener: (...args: ServiceProcessEvents['state']) => void): unknown;
+  on(event: 'exit', listener: (...args: ServiceProcessEvents['exit']) => void): unknown;
+}
+
 export interface ServiceProcessOptions {
   /** The service the process belongs to. */
   name: string;
@@ -79,7 +94,10 @@ const PARTIAL_LINE_LIMIT = 64 * 1024;
  * its own process group, so a signal reaches everything it starts. Its output arrives line by line
  * through `onLine`; it emits `state` on every change and `exit` once.
  */
-export class ServiceProcess extends EventEmitter<ServiceProcessEvents> {
+export class ServiceProcess
+  extends EventEmitter<ServiceProcessEvents>
+  implements SupervisedProcess
+{
   readonly name: string;
   private readonly opts: ServiceProcessOptions;
   private readonly graceMs: number;
@@ -108,6 +126,12 @@ export class ServiceProcess extends EventEmitter<ServiceProcessEvents> {
   /** The process's pid, which is also its group's id; `null` before the spawn or when it failed. */
   get pid(): number | null {
     return this.child?.pid ?? null;
+  }
+
+  /** Its process group, once it has spawned. */
+  get pids(): readonly number[] {
+    const pid = this.pid;
+    return pid === null ? [] : [pid];
   }
 
   /**

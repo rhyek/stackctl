@@ -27,7 +27,7 @@ afterAll(() => {
 function load(extra: Record<string, unknown> = {}): void {
   defineConfig({
     workspaceDir: root,
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     services: {
       db: { port: 5432, healthcheck: '/health' },
       api: { deps: [{ service: 'db', wait: true }] },

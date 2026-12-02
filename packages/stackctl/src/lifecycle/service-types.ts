@@ -1,5 +1,6 @@
 import type { BuildAddressOptions, ServiceDetails, TokenRecord } from '../config';
 import type { Envs } from '../env';
+import type { HookExecOptions, HookExecResult } from '../hook-exec';
 import type { LifecycleContext } from './hooks';
 
 /**
@@ -60,6 +61,39 @@ export interface ServiceHookContext<
 
 /** What a service's `beforeStart`, `afterStart` and `afterReady` receive. */
 export type ServiceStartContext<T = TokenRecord> = ServiceHookContext<T, ServiceStartTrigger>;
+
+/**
+ * What a service's `command` callback receives: what its `beforeStart` gets
+ * ({@link ServiceStartContext}), with {@link run} and {@link signal}. Here {@link exec} and
+ * `run` run the service itself: their output is the service's, and a command that runs when the
+ * service is stopped is ended, as a dev script is.
+ */
+export interface CommandContext<T = TokenRecord> extends ServiceStartContext<T> {
+  /**
+   * Runs a command as the service, with {@link envs} as its environment (an `env` option is
+   * merged on top), in the service's directory, or `opts.cwd` resolved against it. Its output is
+   * the service's log. A non-zero exit rejects, with an error that has the `exitCode`, unless
+   * `reject: false`. Resolves with its exit code and the last 64 KiB of the lines it printed.
+   * Once the service is being stopped it rejects without running anything.
+   */
+  exec: ServiceStartContext<T>['exec'];
+  /**
+   * Runs one of the service's own scripts, of its `package.json` or its `Makefile`, as a
+   * `command` that names it does: `run('dev')`. `args` are passed on to it. Otherwise as
+   * {@link exec}.
+   */
+  run: (script: string, args?: string[], opts?: HookExecOptions) => Promise<HookExecResult>;
+  /** Aborted when the service is being stopped: for code that waits on something else. */
+  signal: AbortSignal;
+}
+
+/**
+ * A `command` that runs the service: the service runs for as long as the callback does. It
+ * returning is the service exiting by itself, once every command it started has ended. It
+ * throwing (a command that failed, say) is the service crashing: the commands it still runs are
+ * ended. A stop of the service ends the commands it runs.
+ */
+export type CommandCallback<T = TokenRecord> = (ctx: CommandContext<T>) => unknown;
 
 /** What a service's `beforeStop` and `afterStop` receive. */
 export type ServiceStopContext<T = TokenRecord> = ServiceHookContext<T, ServiceStopTrigger>;

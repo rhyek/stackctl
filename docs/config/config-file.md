@@ -11,7 +11,7 @@ TypeScript: your editor completes every option and flags a misspelled service na
 import { defineConfig } from 'stackctl';
 
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   services: {
     api: { port: 3001, healthcheck: '/health' },
     web: { port: 3000, deps: [{ service: 'api', wait: true }] },
@@ -25,19 +25,19 @@ repo.
 
 ## Options
 
-| Option           | What it is                                                                                         |
-| ---------------- | -------------------------------------------------------------------------------------------------- |
-| `services`       | Your application services, keyed by name. See [Services](./services.md). Without it, the config sets the environment of `exec` and `run` alone. |
-| `serviceRootDir` | The directory services live under, e.g. `'apps'`: each service is at `<serviceRootDir>/<name>`. **Recommended.** Without it, every service sets `dir`. |
-| `env`            | Variables of the config's own, and how `.env` files load. See [Environment](./env.md).              |
-| `logs`           | On-screen timestamps. See [Logs](./logs.md).                                                        |
-| `infra`          | Databases, caches and other Docker Compose services. See [Infra](./infra.md).                       |
-| `session`        | `lifecycle`: the session's own [lifecycle hooks](./lifecycle.md). See [The session's hooks](#the-sessions-hooks). |
-| `reverseProxy`   | A dev reverse proxy with a hostname per service. See [Reverse proxy](./reverse-proxy.md).           |
-| `urls`           | Workspace-wide footer links, not tied to a service. See [URLs and origins](./urls.md#links-in-the-footer). |
-| `tokens`         | Values of your own, handed to every callback. See [Tokens](#tokens).                                |
-| `apiPort`        | Pins the [control API](../reference/control-api.md)'s port. By default a free one is picked. A pinned port serves one profile's session at a time. |
-| `workspaceDir`   | The root that service directories resolve against: relative to the config file's directory, or absolute. Defaults to the config file's directory, and is rarely set. |
+| Option            | What it is                                                                                         |
+| ----------------- | -------------------------------------------------------------------------------------------------- |
+| `services`        | Your application services, keyed by name. See [Services](./services.md). Without it, the config sets the environment of `exec` and `run` alone. |
+| `serviceDefaults` | What every service takes unless it sets it: where it lives (`rootDir: 'apps'` puts each at `apps/<name>`) and how it runs. See [`serviceDefaults`](./services.md#servicedefaults). |
+| `env`             | Variables of the config's own, and how `.env` files load. See [Environment](./env.md).              |
+| `logs`            | On-screen timestamps. See [Logs](./logs.md).                                                        |
+| `infra`           | Databases, caches and other Docker Compose services. See [Infra](./infra.md).                       |
+| `session`         | `lifecycle`: the session's own [lifecycle hooks](./lifecycle.md). See [The session's hooks](#the-sessions-hooks). |
+| `reverseProxy`    | A dev reverse proxy with a hostname per service. See [Reverse proxy](./reverse-proxy.md).           |
+| `urls`            | Workspace-wide footer links, not tied to a service. See [URLs and origins](./urls.md#links-in-the-footer). |
+| `tokens`          | Values of your own, handed to every callback. See [Tokens](#tokens).                                |
+| `apiPort`         | Pins the [control API](../reference/control-api.md)'s port. By default a free one is picked. A pinned port serves one profile's session at a time. |
+| `workspaceDir`    | The root that service directories resolve against: relative to the config file's directory, or absolute. Defaults to the config file's directory, and is rarely set. |
 
 ## Callbacks
 
@@ -93,7 +93,7 @@ import path from 'node:path';
 import { defineConfig } from 'stackctl';
 
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   services: { api: {}, web: {} },
   session: {
     lifecycle: {
@@ -119,7 +119,7 @@ export default defineConfig({
 
 ```ts
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   tokens: { domain: 'example.test' },
   services: {
     api: {
@@ -185,7 +185,7 @@ import { defineConfig } from 'stackctl';
 import { queue } from './infra/queue.ts';
 
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   services: { api: {}, worker: {} },
   infra: { 'docker-compose': { services: { db: {}, queue } } },
 });

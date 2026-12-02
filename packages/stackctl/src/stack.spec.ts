@@ -11,7 +11,7 @@ afterEach(() => {
 describe('originsOf', () => {
   test("lists each service's public origin: its route's, else its port's, and none without either", () => {
     const config = defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'example.test', scheme: 'https' },

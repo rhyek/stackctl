@@ -1,15 +1,15 @@
 ---
-description: Every option of a service in stackctl.config.ts - port, healthcheck and readiness, deps, command, urls, autostart, tags, its own env files and variables, tokens, logs, color, directory and its lifecycle hooks.
+description: Every option of a service in stackctl.config.ts - port, healthcheck and readiness, deps, command (a script, or a callback that runs the service), urls, autostart, tags, its own env files and variables, tokens, logs, color, directory and its lifecycle hooks - and serviceDefaults, the directory, command and hooks every service takes unless it sets its own.
 ---
 
 # Services
 
 `services` is an object keyed by service name. The key is the name: what `-s` takes, what
-`deps` refer to, and the directory under `serviceRootDir`. There is no `name` field.
+`deps` refer to, and its directory under `rootDir`. There is no `name` field.
 
 ```ts
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   services: {
     api: {
       port: ({ envs }) => Number(envs.API_PORT),
@@ -32,19 +32,21 @@ export default defineConfig({
 ```
 
 Every option is optional. `{}` is a valid service: it runs the `dev` script in
-`<serviceRootDir>/<name>`.
+`<rootDir>/<name>`. [`serviceDefaults`](#servicedefaults) holds what every service takes unless
+it sets it: where it lives, and how it runs.
 
 | Option                          | Default               | What it does                                       |
 | ------------------------------- | --------------------- | -------------------------------------------------- |
 | [`port`](#port)                 | none                  | The dev port, given to the process as `PORT`.      |
 | [`healthcheck`](#healthcheck)   | none                  | A URL polled to tell when the service is ready.    |
 | [`deps`](#deps)                 | none                  | Services that run with this one.                   |
-| [`command`](#command)           | `'dev'`               | The script to run, and whether it watches files.   |
+| [`command`](#command)           | `'dev'`               | The script to run, or a callback that runs it.     |
 | [`urls`](#urls)                 | none                  | Links shown in the footer.                         |
 | [`autostart`](#autostart)       | `true`                | Whether it starts with the session.                |
 | [`selectable`](#selectable)     | `true`                | Whether the picker lists it.                       |
 | [`tags`](#tags)                 | `[]`                  | Labels for picking services together.              |
-| [`dir`](#dir)                   | `<serviceRootDir>/<name>` | The service's directory.                       |
+| [`dir`](#dir)                   | its name              | Its directory, under its `rootDir`.                |
+| [`rootDir`](#rootdir)           | the default's         | The directory it lives under.                      |
 | [`env`](#env)                   | the config's          | `.env` files, variables and overrides of its own.  |
 | [`tokens`](#tokens)             | none                  | Values for this service's callbacks.               |
 | [`logs`](#logs)                 | inherits              | Timestamps and log formatting for this service.    |
@@ -125,18 +127,58 @@ api: {
 
 ## `command`
 
-- **Type:** `string | [string, { watches?: boolean }]`
-- **Default:** `['dev', { watches: true }]`
+- **Type:** `string | (ctx) => … | [either, { watches?: boolean }] | null`
+- **Default:** [`serviceDefaults.command`](#servicedefaults), else `'dev'`
 
-The `package.json` script or Makefile target to run as the dev process, and whether it watches
-files and reloads on its own.
+How the service runs: a `package.json` script or Makefile target, by name, or a callback that
+runs it.
 
 ```ts
 worker: { command: ['start', { watches: false }] },
+api: {
+  command: async ({ profile, service, run, exec }) => {
+    if (profile !== 'images') {
+      return run('dev');
+    }
+    await exec('docker', ['compose', 'run', '--rm', service.name]);
+  },
+},
 ```
 
-`watches` doesn't change how the service runs. It records whether a restart is needed after a
-code edit. See [After a code edit](../guide/services.md#after-a-code-edit).
+- **`watches`** (default `true`) doesn't change how the service runs. It records whether a
+  restart is needed after a code edit. See
+  [After a code edit](../guide/services.md#after-a-code-edit).
+- **`null`** is a service with nothing to run: it never starts, and the picker doesn't list it.
+
+### A callback
+
+The service runs for as long as the callback does, and for as long as a command it started
+still runs. It receives what the service's
+[`beforeStart`](./lifecycle.md#an-application-service) does (`profile`, `service`, `envs`,
+`tokens`, `trigger`, `data`, `buildAddress`, `log`), and:
+
+| Field    | What it is                                                                       |
+| -------- | -------------------------------------------------------------------------------- |
+| `exec`   | `exec(command, args?, opts?)` runs a command as the service.                      |
+| `run`    | `run(script, args?, opts?)` runs one of the service's own scripts or targets.     |
+| `signal` | An `AbortSignal`, aborted when the service is being stopped.                      |
+
+- **A command runs in the service's directory**, with the environment its dev process gets.
+  `opts` takes `cwd`, `env` and `reject`, as a [hook's `exec`](./lifecycle.md#exec) does.
+- **Its output is the service's log.**
+- **`exec` and `run` resolve** with `{ exitCode, stdout, stderr }` once the command exits, the
+  two holding the last 64 KiB of the lines it printed. A non-zero exit rejects with an error
+  that has the `exitCode`, unless `reject: false`.
+- **The callback returning** is the service exiting by itself. **It throwing**, a command that
+  failed included, is the service crashing: the error goes in its log, and a command it still
+  runs is ended.
+- **A stop or a restart** ends the commands it runs, and it can start no other: a step of your
+  own at a stop goes in [`beforeStop` or `afterStop`](#lifecycle). Each start calls the
+  callback again.
+- **The service's `beforeStart` and the check of its `port` come first**: a port something
+  else holds stops the start before the callback is called.
+- **It is called for every service that takes it**, whatever scripts the service has. Give a
+  service with nothing to run `command: null`.
 
 ## `urls`
 
@@ -196,14 +238,44 @@ in a script that imports the config and runs from the workspace root:
 ## `dir`
 
 - **Type:** `string`
-- **Default:** `<serviceRootDir>/<name>`
+- **Default:** the service's name
 
-The service's directory: relative to the workspace, or absolute. Set it for a service that
-lives somewhere else. It is required when the config has no `serviceRootDir`.
+The service's directory under its [`rootDir`](#rootdir), where that isn't its name:
 
-- **It must be inside the workspace.** One outside fails when the config loads.
+```ts
+serviceDefaults: { rootDir: 'apps' },
+services: {
+  api: {}, // apps/api
+  admin: { dir: 'tools/admin' }, // apps/tools/admin
+},
+```
+
+- **It is relative to the `rootDir` that applies**: the service's own, else the one in
+  [`serviceDefaults`](#servicedefaults), else the workspace. An absolute `dir` is taken as it
+  is.
+- **It is required when nothing else places the service**: no `rootDir` of its own, and
+  neither `rootDir` nor `dir` in `serviceDefaults`.
+- **The directory must end up inside the workspace**, whatever placed it: its `dir`, its
+  `rootDir`, or `serviceDefaults`. One outside fails when the config loads.
 - **It decides which `.env` files load**: those of every directory from the root down to it.
   See [Which files load](../guide/env.md#which-files-load).
+
+## `rootDir`
+
+- **Type:** `string`
+- **Default:** [`serviceDefaults.rootDir`](#servicedefaults)
+
+The directory this service lives under, when that isn't the default's. Relative to the
+workspace, or absolute.
+
+```ts
+serviceDefaults: { rootDir: 'apps' },
+services: {
+  api: {}, // apps/api
+  jobs: { rootDir: 'workers' }, // workers/jobs
+  docs: { rootDir: '.', dir: '.' }, // the workspace root
+},
+```
 
 ## `env`
 
@@ -294,6 +366,50 @@ api: {
 - **`exec` runs in the service's directory**, with the environment its dev process gets.
 - **When each hook runs, what it receives and what a failure does** are on
   [Lifecycle hooks](./lifecycle.md#an-application-service).
+
+## `serviceDefaults`
+
+A top-level block, beside `services`: what every service takes unless it sets the field itself.
+
+```ts
+export default defineConfig({
+  serviceDefaults: {
+    rootDir: 'apps',
+    command: ({ profile, run }) =>
+      run(profile === 'test' ? 'start' : 'dev'),
+  },
+  services: {
+    api: { port: 3001 },
+    docs: { rootDir: '.', dir: '.', command: 'docs:dev' },
+  },
+});
+```
+
+| Option      | What it is                                                                         |
+| ----------- | ---------------------------------------------------------------------------------- |
+| `rootDir`   | The directory services live under: each is at `<rootDir>/<name>`. A string, or `({ service }) => string`. **Recommended.** |
+| `dir`       | `({ rootDir, serviceName, service }) => string`: a service's directory under its `rootDir`, where that isn't its name. |
+| `command`   | Every service's [`command`](#command): a script name or a callback, never `null`.   |
+| `lifecycle` | Hooks every service runs, as its own [`lifecycle`](#lifecycle) does.                |
+
+A `rootDir` that depends on the service:
+
+```ts
+serviceDefaults: {
+  rootDir: ({ service }) =>
+    service.tags.includes('backend') ? 'backend' : 'frontend',
+},
+```
+
+- **A service's own value wins**: its `command` (`null` included), its `rootDir`, its `dir`.
+- **A hook both set runs twice**: the default's first, then the service's own. A default hook
+  that fails keeps the service's own from running.
+- **The `rootDir` and `dir` callbacks get `service`**: its `name`, `tags` and `tokens`, as the
+  config wrote them.
+- **`dir` also gets the `rootDir`** that applies to the service: its own, else the default's,
+  else `undefined`.
+- **A `command` callback and a hook here** get the service they run for as `service`, and the
+  config's top-level `tokens`.
 
 ## Service names
 

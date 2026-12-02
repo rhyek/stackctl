@@ -33,7 +33,7 @@ describe('sessions', () => {
     fs.writeFileSync(path.join(sws, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n");
     fs.writeFileSync(
       path.join(sws, 'stackctl.config.ts'),
-      "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceRootDir: 'packages', services: { web: {}, worker: {} } });\n",
+      "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {}, worker: {} } });\n",
     );
     const standIn = path.join(sws, 'node_modules', 'stackctl');
     fs.mkdirSync(standIn, { recursive: true });
@@ -325,7 +325,7 @@ describe.skipIf(process.platform === 'win32')(
     test("a service's: answers its control API while it waits, and stops on SIGTERM", async () => {
       // No `env` callback: loading the config reads no `.env` file of a service.
       const ws = blockedWorkspace({
-        config: "{ serviceRootDir: 'packages', services: { idle: {} } }",
+        config: "{ serviceDefaults: { rootDir: 'packages' }, services: { idle: {} } }",
         fifoAt: 'packages/idle/.env.development',
       });
       const { session, output } = startSession(ws);
@@ -380,7 +380,7 @@ describe.skipIf(process.platform === 'win32')(
     test("the workspace's, read by a config callback: stops on SIGTERM", async () => {
       const ws = blockedWorkspace({
         config:
-        "{ serviceRootDir: 'packages', env: { vars: ({ envs }) => ({ HOME_DIR: envs.HOME ?? '' }) }, services: { idle: {} } }", // oxfmt-ignore
+        "{ serviceDefaults: { rootDir: 'packages' }, env: { vars: ({ envs }) => ({ HOME_DIR: envs.HOME ?? '' }) }, services: { idle: {} } }", // oxfmt-ignore
         fifoAt: '.env.development',
       });
       const { session, output } = startSession(ws);

@@ -69,7 +69,7 @@ export default defineConfig({
   // Each service lives at apps/<key> unless it sets `dir` itself. (The libraries the
   // services import, in libs/, are plain pnpm `workspace:*` dependencies run as source, and not
   // part of this config.)
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   // Keyed by service name — what `-s` takes and what `deps` reference.
   services: {
     backend: {

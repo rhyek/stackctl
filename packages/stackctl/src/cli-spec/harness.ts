@@ -205,7 +205,7 @@ export function setUpCliWorkspace(name: string): void {
       [
         "import { defineConfig } from 'stackctl';",
         'export default defineConfig({',
-        "  serviceRootDir: 'packages',",
+        "  serviceDefaults: { rootDir: 'packages' },",
         '  env: {',
         '    vars: ({ envs }) => ({',
         '      ROOT_DIR: envs.STACKCTL_WORKSPACE_DIR,',

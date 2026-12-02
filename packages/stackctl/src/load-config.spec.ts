@@ -27,7 +27,7 @@ describe('loadConfig', () => {
     fs.writeFileSync(
       path.join(dir, 'stackctl.config.mjs'),
       `import { defineConfig } from ${JSON.stringify(pkgIndex)};\n` +
-        `export default defineConfig({ serviceRootDir: 'packages', apiPort: 4099, services: { svc: {} } });\n`,
+        `export default defineConfig({ serviceDefaults: { rootDir: 'packages' }, apiPort: 4099, services: { svc: {} } });\n`,
     );
     const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-elsewhere-'));
     const previous = process.cwd();
@@ -47,7 +47,7 @@ describe('loadConfig', () => {
     fs.writeFileSync(
       path.join(dir, 'stackctl.config.mjs'),
       `import { defineConfig } from ${JSON.stringify(pkgIndex)};\n` +
-        `export default defineConfig({ serviceRootDir: 'packages', apiPort: 4099, services: { svc: {} } });\n`,
+        `export default defineConfig({ serviceDefaults: { rootDir: 'packages' }, apiPort: 4099, services: { svc: {} } });\n`,
     );
     const packages = await loadConfig(dir);
     expect(packages.map((p: (typeof packages)[0]) => p.name)).toContain('svc');

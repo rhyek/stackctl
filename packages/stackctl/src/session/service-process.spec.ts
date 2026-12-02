@@ -348,6 +348,15 @@ describe('ServiceProcess', () => {
     expect(p.states.at(-1)).toBe('exited');
   });
 
+  test('pids lists its process group once it has spawned, and nothing before', async () => {
+    const p = run('sleep 30', { start: false });
+    expect(p.proc.pids).toEqual([]);
+    p.proc.start();
+    expect(p.proc.pids).toEqual([p.proc.pid]);
+    p.proc.kill();
+    await p.exited;
+  });
+
   test('stop and kill before start do nothing', async () => {
     const p = run(node('0'), { start: false });
     expect(await p.proc.stop()).toEqual({ code: null, signal: null });

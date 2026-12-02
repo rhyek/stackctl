@@ -11,9 +11,9 @@ function configTemplate(): string {
   return `import { defineConfig } from 'stackctl';
 
 export default defineConfig({
-  // Where the services live: each one's directory is \`<serviceRootDir>/<key>\` unless it sets
-  // \`dir\` itself.
-  serviceRootDir: 'apps',
+  // What every service takes unless it sets the field itself. \`rootDir\`: each service lives
+  // at \`<rootDir>/<key>\`.
+  serviceDefaults: { rootDir: 'apps' },
   // Keyed by service name — the key is the name, so there's no \`name\` field.
   services: {
     // api: { port: 3001 },

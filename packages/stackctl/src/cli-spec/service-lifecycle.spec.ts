@@ -45,7 +45,7 @@ describe("a service's hooks", () => {
         // Resolves once the test has made `file` in the workspace: a hook held until then.
         'const held = async (ctx, file) => { while (!fs.existsSync(path.join(ctx.workspaceDir, file))) { await new Promise((r) => setTimeout(r, 20)); } };',
         'export default defineConfig({',
-        "  serviceRootDir: 'packages',",
+        "  serviceDefaults: { rootDir: 'packages' },",
         '  services: {',
         // Its port is from stackctl's block in the port registry (21050–21099).
         "    api: { healthcheck: 'http://127.0.0.1:21092/', lifecycle: {",

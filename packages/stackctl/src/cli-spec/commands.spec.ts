@@ -554,7 +554,7 @@ describe("a service's own env", () => {
       [
         "import { defineConfig } from 'stackctl';",
         'export default defineConfig({',
-        "  serviceRootDir: 'packages',",
+        "  serviceDefaults: { rootDir: 'packages' },",
         "  env: { vars: { TOP: 'top', SHARED: 'top' }, additionalFiles: [{ file: '.env.shared', after: '.env' }] },", // oxfmt-ignore
         '  services: {',
         "    api: { env: { vars: { SHARED: 'api' }, override: ['SHELL_SET'], additionalFiles: [{ file: '.env.api', after: '.env' }] } },", // oxfmt-ignore
@@ -682,7 +682,7 @@ describe("a config whose workspaceDir isn't its own folder", () => {
       path.join(config, 'stackctl.config.ts'),
       [
         "import { defineConfig } from 'stackctl';",
-        "export default defineConfig({ workspaceDir: '..', serviceRootDir: 'packages', services: { svc: {} } });", // oxfmt-ignore
+        "export default defineConfig({ workspaceDir: '..', serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });", // oxfmt-ignore
         '',
       ].join('\n'),
     );
@@ -1086,7 +1086,7 @@ describe('finding the workspace', () => {
       fs.mkdirSync(path.join(root, 'apps', 'web', 'src'), { recursive: true });
       fs.writeFileSync(
         path.join(root, 'stackctl.config.ts'),
-        "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceRootDir: 'apps', services: { web: {} } });\n",
+        "import { defineConfig } from 'stackctl';\nexport default defineConfig({ serviceDefaults: { rootDir: 'apps' }, services: { web: {} } });\n",
       );
       const standIn = path.join(root, 'node_modules', 'stackctl');
       fs.mkdirSync(standIn, { recursive: true });

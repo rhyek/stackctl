@@ -13,7 +13,7 @@ import type { EnvWatch, WatchTarget } from '../env-watch';
 import { stripAnsi } from '../format';
 import { type HookOutcome, runHook } from '../lifecycle/hooks';
 import type { ServiceHooks } from '../lifecycle/service-hooks';
-import type { ServiceCallbacks } from '../lifecycle/service-types';
+import type { CommandContext, ServiceCallbacks } from '../lifecycle/service-types';
 import { COMMAND_END_GRACE_MS } from '../spawn';
 import { labelGutter } from './log-layout';
 import { LogStore } from './log-store';
@@ -121,6 +121,9 @@ let nextPid = 900_000;
 class StubProcess extends EventEmitter<ServiceProcessEvents> implements SupervisedProcess {
   state: ProcessState = 'idle';
   pid: number | null = null;
+  get pids(): number[] {
+    return this.pid === null ? [] : [this.pid];
+  }
   exitCode: number | null = null;
   stops = 0;
   kills = 0;
@@ -270,8 +273,8 @@ function setup(opts: {
 }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-sup-')));
   for (const [name, service] of Object.entries(opts.services)) {
-    const own = (service as { dir?: string }).dir;
-    const dir = path.join(root, own ?? path.join('packages', name));
+    const own = service as { dir?: string; rootDir?: string };
+    const dir = path.join(root, own.rootDir ?? 'packages', own.dir ?? name);
     fs.mkdirSync(dir, { recursive: true });
     const scripts: Record<string, string> = { lint: 'echo lint' };
     if (!opts.noDev?.includes(name)) {
@@ -286,7 +289,7 @@ function setup(opts: {
   const held = opts.held ? holdReads(path.join(root, opts.held)) : null;
   const config = defineConfig({
     workspaceDir: root,
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     ...(opts.logTimestamps === undefined ? {} : { logs: { timestamps: opts.logTimestamps } }),
     ...(opts.env === undefined ? {} : { env: opts.env }),
     services: opts.services,
@@ -1426,7 +1429,7 @@ describe('the .env watch', () => {
   });
 
   test('watches each directory once, with every service at or below it', async () => {
-    const t = setup({ services: { api: {}, worker: {}, tool: { dir: 'tools/tool' } } });
+    const t = setup({ services: { api: {}, worker: {}, tool: { rootDir: 'tools' } } });
     const mine = () => watches.filter((w) => w.dirs[0] === t.root);
     t.supervisor.launchAll();
     await until(() => expect(mine()).toHaveLength(1));
@@ -1441,7 +1444,7 @@ describe('the .env watch', () => {
   });
 
   test('a change in a directory between restarts the services below it, and no other', async () => {
-    const t = setup({ services: { api: {}, worker: {}, tool: { dir: 'tools/tool' } } });
+    const t = setup({ services: { api: {}, worker: {}, tool: { rootDir: 'tools' } } });
     const mine = () => watches.filter((w) => w.dirs[0] === t.root);
     t.supervisor.launchAll();
     await until(() => expect(mine()).toHaveLength(1));
@@ -1454,7 +1457,7 @@ describe('the .env watch', () => {
   });
 
   test('a change at the root restarts every service', async () => {
-    const t = setup({ services: { api: {}, tool: { dir: 'tools/tool' } } });
+    const t = setup({ services: { api: {}, tool: { rootDir: 'tools' } } });
     const mine = () => watches.filter((w) => w.dirs[0] === t.root);
     t.supervisor.launchAll();
     await until(() => expect(mine()).toHaveLength(1));
@@ -1760,6 +1763,8 @@ function recordingHooks(
       return outcome === 'done' ? own : outcome;
     },
     commandsEnded: (name) => commands.get(name) ?? Promise.resolve(),
+    context: (name, trigger, data) =>
+      ({ trigger, data, service: { name } }) as ReturnType<ServiceHooks['context']>,
   };
   return { hooks, events, calls, commands };
 }
@@ -3509,5 +3514,178 @@ describe('a port in use', () => {
     await t.clock.advance(100);
     expect(t.of('api')).toHaveLength(0);
     expect(t.state('api')).toBe('stopped');
+  });
+});
+
+describe('a service a `command` callback runs', () => {
+  /** A session whose `api` is run by `command`, with the context each call of it got. */
+  function callbackService(
+    command: (ctx: CommandContext) => unknown,
+    over: { api?: Record<string, unknown>; hooks?: ServiceHooks } = {},
+  ) {
+    const contexts: CommandContext[] = [];
+    const r = recordingHooks(undefined, []);
+    const t = setup({
+      services: {
+        api: {
+          ...over.api,
+          command: (ctx: CommandContext) => {
+            contexts.push(ctx);
+            return command(ctx);
+          },
+        },
+      },
+      // The callback needs no script: the service has none.
+      noDev: ['api'],
+      hooks: over.hooks ?? r.hooks,
+    });
+    return { ...t, contexts };
+  }
+
+  test('starts by calling the callback, whose command is the service', async () => {
+    const t = callbackService(({ exec }) => exec('node', ['server.js']));
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    expect(t.state('api')).toBe('running');
+    expect(t.proc('api').opts.command).toBe('node server.js');
+    expect(t.proc('api').opts.cwd).toBe(path.join(t.root, 'packages/api'));
+    expect(t.said('api')).toEqual(['started']);
+    expect(t.supervisor.states().get('api')!.pid).toBe(t.proc('api').pid);
+    expect(t.supervisor.groups()).toEqual(new Map([['api', [t.proc('api').pid]]]));
+  });
+
+  test('the callback gets the start it is for, and what its process supplies', async () => {
+    const t = callbackService(() => new Promise(() => {}));
+    const data = { from: 'session' };
+    t.supervisor.launchAll(data);
+    await until(() => expect(t.contexts).toHaveLength(1));
+    const ctx = t.contexts[0]!;
+    expect(ctx.trigger).toBe('session');
+    expect(ctx.data).toBe(data);
+    expect(ctx.service.name).toBe('api');
+    expect(ctx.signal.aborted).toBe(false);
+    expect(typeof ctx.exec).toBe('function');
+    expect(typeof ctx.run).toBe('function');
+    ctx.log('building the image');
+    expect(t.said('api')).toEqual(['started', 'building the image']);
+  });
+
+  test("its command's output goes through the service's formatter", async () => {
+    const t = callbackService(({ exec }) => exec('node', ['server.js']), {
+      api: { logs: { formatter: (line: string) => `<${line}>` } },
+    });
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    t.proc('api').line('hello');
+    expect(t.said('api')).toEqual(['started', '<hello>']);
+  });
+
+  test('run runs one of its scripts, with what running a script adds to the environment', async () => {
+    const t = callbackService(({ run }) => run('lint'));
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    expect(t.proc('api').opts.command).toBe('echo lint');
+    expect(t.proc('api').opts.env.npm_lifecycle_event).toBe('lint');
+  });
+
+  test('is stopped, with code 0, when the callback returns', async () => {
+    const t = callbackService(({ exec }) => exec('node', ['server.js']));
+    const exits: unknown[] = [];
+    t.supervisor.on('exit', (...args) => exits.push(args));
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    t.proc('api').exit({ code: 0, signal: null });
+    await until(() => expect(t.state('api')).toBe('stopped'));
+    expect(t.said('api')).toEqual(['started', 'exited with code 0']);
+    expect(exits).toEqual([['api', 0, null]]);
+    expect(t.supervisor.groups().size).toBe(0);
+  });
+
+  test('is crashed, with the command’s code and the error in its log, when the callback throws', async () => {
+    const t = callbackService(({ exec }) => exec('docker', ['compose', 'run', 'api']));
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    t.proc('api').exit({ code: 125, signal: null });
+    await until(() => expect(t.state('api')).toBe('crashed'));
+    expect(t.supervisor.states().get('api')!.exitCode).toBe(125);
+    expect(t.said('api')).toEqual([
+      'started',
+      '`docker compose run api` exited with code 125',
+      'exited with code 125',
+    ]);
+  });
+
+  test('a stop stops its command, and aborts its signal', async () => {
+    const t = callbackService(({ exec }) => exec('node', ['server.js']));
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    const stopping = t.supervisor.stop('api');
+    await until(() => expect(t.proc('api').stops).toBe(1));
+    expect(t.contexts[0]!.signal.aborted).toBe(true);
+    t.proc('api').exit({ code: null, signal: 'SIGTERM' });
+    await stopping;
+    expect(t.state('api')).toBe('stopped');
+    expect(t.said('api')).toEqual(['started', 'stopping...', 'stopped']);
+  });
+
+  test('a restart calls the callback again, for the restart', async () => {
+    const t = callbackService(({ exec }) => exec('node', ['server.js']));
+    t.supervisor.launchAll();
+    await until(() => expect(t.procs).toHaveLength(1));
+    const old = t.proc('api');
+    const restarting = t.supervisor.restart('api');
+    await until(() => expect(old.stops).toBe(1));
+    old.exit({ code: null, signal: 'SIGTERM' });
+    await restarting;
+    expect(t.contexts.map((ctx) => ctx.trigger)).toEqual(['session', 'restart']);
+    expect(t.procs).toHaveLength(2);
+    expect(t.state('api')).toBe('running');
+    // The first call's context is of a process that has ended.
+    await expect(t.contexts[0]!.exec('node', ['late.js'])).rejects.toThrow(
+      'api is no longer running',
+    );
+    expect(t.procs).toHaveLength(2);
+  });
+
+  test('its hooks get its environment, without what a dev script would add', async () => {
+    const t = callbackService(() => new Promise(() => {}));
+    const config = t.plan.sortedPackages.find((p) => p.name === 'api')!;
+    await until(() => expect(() => t.supervisor.processEnv(config)).not.toThrow());
+    expect(t.supervisor.processEnv(config).npm_lifecycle_event).toBe(
+      process.env.npm_lifecycle_event,
+    );
+  });
+
+  test('a port something else holds refuses the start before the callback is called', async () => {
+    const contexts: CommandContext[] = [];
+    const r = recordingHooks(undefined, ['beforeStart']);
+    const t = setup({
+      services: { api: { port: 21090, command: (ctx: CommandContext) => contexts.push(ctx) } },
+      noDev: ['api'],
+      hooks: r.hooks,
+      events: r.events,
+      portCheck: () => Promise.resolve('port 21090 is already in use by another program (pid 1)'),
+    });
+    t.supervisor.launchAll();
+    await until(() => expect(t.state('api')).toBe('crashed'));
+    // Its beforeStart ran first: where a leftover of its own is cleared.
+    expect(r.events).toEqual(['api:beforeStart:session']);
+    expect(contexts).toEqual([]);
+  });
+
+  test('without the config to build its context from, the start fails', async () => {
+    const hooks = {
+      ...recordingHooks(undefined, []).hooks,
+      context: () => {
+        throw new Error('DATABASE_URL is not set');
+      },
+    };
+    const t = callbackService(() => {}, { hooks });
+    t.supervisor.launchAll();
+    await until(() => expect(t.state('api')).toBe('crashed'));
+    expect(t.said('api')).toEqual([
+      'failed to start: DATABASE_URL is not set',
+      'exited with code 1',
+    ]);
   });
 });

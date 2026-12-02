@@ -9,7 +9,7 @@ test("run builds the service's context", async () => {
   let urlsSaw: { service: unknown; buildAddress: unknown } | undefined;
   const config = defineConfig({
     workspaceDir: '/ws',
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     tokens: { domain: 'example.com', scheme: 'https' },
     services: {
       api: {
@@ -61,7 +61,7 @@ test("run builds the service's context", async () => {
 test("has is true only for a hook the service defines; run of any other is 'none'", async () => {
   const config = defineConfig({
     workspaceDir: '/ws',
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     services: { api: { lifecycle: { afterStart: () => {} } }, web: {} },
   }) as unknown as Config<string>;
   const hooks = createServiceHooks({ config, envFor: () => ({}), write: () => {} });
@@ -75,7 +75,7 @@ test("has is true only for a hook the service defines; run of any other is 'none
 test('run reports a hook that throws, and an environment that fails to build, as an error', async () => {
   const config = defineConfig({
     workspaceDir: '/ws',
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     services: {
       api: {
         lifecycle: {
@@ -103,7 +103,7 @@ test('run reports a hook that throws, and an environment that fails to build, as
 test("the signal a hook's commands are asked to end by aborts with its budget; the one that kills them, with the hooks' signal", async () => {
   const config = defineConfig({
     workspaceDir: '/ws',
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     services: {
       api: {
         lifecycle: {
@@ -137,7 +137,7 @@ test("the signal a hook's commands are asked to end by aborts with its budget; t
 test("commandsEnded resolves once every command the service's hooks started has ended, an abandoned hook's included", async () => {
   const config = defineConfig({
     workspaceDir: '/ws',
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     services: {
       api: {
         lifecycle: {
@@ -169,4 +169,32 @@ test("commandsEnded resolves once every command the service's hooks started has 
   expect(ended).toBe(false);
   end();
   await hooks.commandsEnded('api');
+});
+
+test("context is what a service's `command` callback gets, less what its process supplies", () => {
+  const config = defineConfig({
+    workspaceDir: '/ws',
+    serviceDefaults: { rootDir: 'packages' },
+    tokens: { domain: 'example.com' },
+    services: { api: { port: 21001, tokens: { region: 'us-east' }, command: () => {} } },
+  }) as unknown as Config<string>;
+  const hooks = createServiceHooks({
+    config,
+    envFor: () => ({ GREETING: 'hello' }),
+    write: vi.fn(),
+  });
+  const data = { built: true };
+  const ctx = hooks.context('api', 'restart', data);
+  expect(ctx.trigger).toBe('restart');
+  expect(ctx.data).toBe(data);
+  expect(ctx.profile).toBe(config.profile);
+  expect(ctx.config).toBe(config);
+  expect(ctx.workspaceDir).toBe('/ws');
+  expect(ctx.service.name).toBe('api');
+  expect(ctx.service.port).toBe(21001);
+  expect(ctx.buildAddress({ path: '/health' })).toBe('http://localhost:21001/health');
+  expect(ctx.tokens).toEqual({ domain: 'example.com', region: 'us-east' });
+  expect(ctx.envs).toEqual({ GREETING: 'hello' });
+  expect(ctx).not.toHaveProperty('exec');
+  expect(ctx).not.toHaveProperty('log');
 });

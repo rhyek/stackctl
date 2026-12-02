@@ -23,7 +23,7 @@ beforeAll(() => {
   app('nodev', false);
   defineConfig({
     workspaceDir: ws,
-    serviceRootDir: 'apps',
+    serviceDefaults: { rootDir: 'apps' },
     infra: { 'docker-compose': { services: { db: {}, mail: { port: 3100 } } } },
     services: {
       api: {},

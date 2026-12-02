@@ -51,7 +51,11 @@ function printer() {
 
 describe("runSessionHook('beforeStart')", () => {
   test("is 'none' at once when the config has no hook: no `.env` file is read for it", async () => {
-    defineConfig({ workspaceDir: ws, serviceRootDir: 'packages', services: { web: {} } });
+    defineConfig({
+      workspaceDir: ws,
+      serviceDefaults: { rootDir: 'packages' },
+      services: { web: {} },
+    });
     // A read of the workspace's `.env` would never return.
     holdReads(path.join(ws, '.env'));
     expect(await runSessionHook('beforeStart', 'ui', { write: () => {}, data: {} })).toBe('none');
@@ -62,7 +66,7 @@ describe("runSessionHook('beforeStart')", () => {
     let seen: SessionStartContext<{ domain: string }> | undefined;
     const config: Config<string> = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { web: {} },
       session: { lifecycle: { beforeStart: (ctx) => void (seen = ctx) } },
@@ -91,7 +95,7 @@ describe("runSessionHook('beforeStart')", () => {
     };
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: {
         lifecycle: {
@@ -111,7 +115,7 @@ describe("runSessionHook('beforeStart')", () => {
   test('resolves with what the hook threw', async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: {
         lifecycle: {
@@ -131,7 +135,7 @@ describe("runSessionHook('beforeStart')", () => {
   test('hands the hook the `data` it is given', async () => {
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: { lifecycle: { beforeStart: ({ data }) => void (data.cleaned = true) } },
     });
@@ -146,7 +150,7 @@ describe("runSessionHook('beforeStop' | 'afterStop')", () => {
     const seen: [string, Record<string, unknown>][] = [];
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: {
         lifecycle: {
@@ -176,7 +180,7 @@ describe("runSessionHook('beforeStop' | 'afterStop')", () => {
     };
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: { lifecycle: { beforeStop: (ctx) => ctx.exec('deregister').then(() => {}) } },
     });
@@ -197,7 +201,7 @@ describe("runSessionHook('beforeStop' | 'afterStop')", () => {
     let called = false;
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: { lifecycle: { beforeStop: () => void (called = true) } },
     });
@@ -218,7 +222,7 @@ describe("runSessionHook('beforeStop' | 'afterStop')", () => {
     let called = false;
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: { lifecycle: { afterStop: () => void (called = true) } },
     });

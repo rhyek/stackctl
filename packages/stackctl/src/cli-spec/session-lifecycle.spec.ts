@@ -50,7 +50,7 @@ describe("the session's hooks", () => {
         "import { defineConfig } from 'stackctl';",
         'const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
         'export default defineConfig({',
-        "  serviceRootDir: 'packages',",
+        "  serviceDefaults: { rootDir: 'packages' },",
         '  services: { web: {} },',
         '  session: {',
         '    lifecycle: {',

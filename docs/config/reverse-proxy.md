@@ -18,7 +18,7 @@ still starting with a status page, not a connection error.
 
 ```ts
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   reverseProxy: {
     port: 4000,
     routes: [

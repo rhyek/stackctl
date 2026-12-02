@@ -14,14 +14,14 @@ describe('public exports', () => {
     // Compile-time assertion: a plain string is assignable to ServiceName.
     const n: ServiceName = 'anything';
     const pkg: AnyServiceConfig | undefined = Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { [n]: {} } }).services,
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { [n]: {} } }).services,
     )[0];
     expect(pkg?.name).toBe('anything');
   });
 
   test('narrows ServiceConfig by name, tokens included', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       services: { api: { tokens: { region: 'us-east' } }, web: {} },
     });
