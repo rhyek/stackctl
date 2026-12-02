@@ -46,6 +46,9 @@ let nextPid = 910_000;
 class StubProcess extends EventEmitter<ServiceProcessEvents> implements SupervisedProcess {
   state: ProcessState = 'idle';
   pid: number | null = null;
+  get pids(): number[] {
+    return this.pid === null ? [] : [this.pid];
+  }
   exitCode: number | null = null;
   kills = 0;
   private resolveExit!: (exit: ProcessExit) => void;
@@ -151,7 +154,7 @@ function setup(opts: {
   }
   const config = defineConfig({
     workspaceDir: root,
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     services: opts.services,
     ...(opts.infra ? { infra: opts.infra } : {}),
     ...(opts.session ? { session: opts.session } : {}),

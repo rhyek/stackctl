@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.13.0
+
+### Features
+
+- **A service's `command` can be a callback that runs it**, with `exec` and `run`: from its
+  built image in one profile, say. See
+  [docs/config/services.md](docs/config/services.md#a-callback) and the
+  [recipe](docs/recipes/built-images.md).
+- **`serviceDefaults` sets what every service takes unless it sets its own: `rootDir`, `dir`,
+  `command` and `lifecycle` hooks.** See
+  [docs/config/services.md](docs/config/services.md#servicedefaults).
+- **A service takes a `rootDir` of its own**, and `serviceDefaults.rootDir` can be a callback
+  over the service.
+
+### Breaking changes
+
+- **`serviceRootDir: 'apps'` is now `serviceDefaults: { rootDir: 'apps' }`**, and the exported
+  config no longer has `serviceRootDir`.
+- **A service's `dir` is relative to its `rootDir`**: under `rootDir: 'apps'`, write
+  `dir: 'tools/admin'` for `apps/tools/admin`, and give a service outside it a `rootDir` of its
+  own.
+- **A resolved service's `command` has a `kind`**, `'script'` or `'callback'`, in `show-config`
+  and the exported config: read its `name` only for a `'script'`.
+
 ## 0.12.1
 
 ### Fixes

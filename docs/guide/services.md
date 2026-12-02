@@ -43,6 +43,10 @@ To run a script with another name, set [`command`](../config/services.md#command
 worker: { command: 'start' }, // runs the `start` script or target
 ```
 
+A `command` can also be a [callback](../config/services.md#a-callback) that runs the service
+itself: from its built image in one profile, say, as in
+[Run services from built images](../recipes/built-images.md).
+
 ## After a code edit
 
 stackctl does not watch your source. Whether a service picks up an edit depends on its own dev

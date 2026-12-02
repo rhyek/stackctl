@@ -125,6 +125,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide', link: '/guide/getting-started', activeMatch: '^/guide/' },
       { text: 'Config', link: '/config/config-file', activeMatch: '^/config/' },
+      { text: 'Recipes', link: '/recipes/built-images', activeMatch: '^/recipes/' },
       { text: 'Reference', link: '/reference/cli', activeMatch: '^/reference/' },
       { text: 'AI agents', link: '/ai/overview', activeMatch: '^/ai/' },
       { text: 'Changelog', link: `${repo}/blob/main/CHANGELOG.md` },
@@ -160,6 +161,10 @@ export default defineConfig({
           { text: 'Reverse proxy', link: '/config/reverse-proxy' },
           { text: 'URLs and origins', link: '/config/urls' },
         ],
+      },
+      {
+        text: 'Recipes',
+        items: [{ text: 'Run services from built images', link: '/recipes/built-images' }],
       },
       {
         text: 'Reference',

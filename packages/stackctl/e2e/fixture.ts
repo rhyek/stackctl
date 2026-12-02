@@ -37,7 +37,7 @@ if (trigger) {
 }
 
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   // The failed-startup scenario pins the control API to a port the test holds.
   ...(process.env.E2E_API_PORT ? { apiPort: Number(process.env.E2E_API_PORT) } : {}),
   // The session's own beforeStart, for the test that sets \`E2E_SESSION_HOOK\`.
@@ -51,7 +51,24 @@ export default defineConfig({
       healthcheck: '/health',
       deps: [{ service: 'api', wait: true }],
     },
-    worker: { tags: ['backend'] },
+    worker: {
+      tags: ['backend'],
+      // Run by a callback, for the tests that set \`E2E_WORKER_CALLBACK\`: \`run\` runs its dev
+      // script, \`unawaited\` starts the server and returns, anything else waits for the server.
+      ...(process.env.E2E_WORKER_CALLBACK
+        ? {
+            command: async ({ exec, run, log, trigger }) => {
+              log(\`callback: \${trigger}\`);
+              const how = process.env.E2E_WORKER_CALLBACK;
+              if (how === 'unawaited') {
+                void exec('node', ['../../server.ts', 'worker']);
+                return;
+              }
+              await (how === 'run' ? run('dev') : exec('node', ['../../server.ts', 'worker']));
+            },
+          }
+        : {}),
+    },
   },
 });
 `;

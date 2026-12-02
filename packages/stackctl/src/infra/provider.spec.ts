@@ -1075,7 +1075,7 @@ describe('InfraProvider callback context: buildAddress', () => {
     let seen: ((opts?: BuildAddressOptions) => string) | undefined;
     const config = defineConfig({
       workspaceDir: os.tmpdir(),
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'example.test', scheme: 'https' },

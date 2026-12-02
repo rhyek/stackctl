@@ -42,7 +42,7 @@ function scriptedDocker() {
 const configWith = (infra: InfraInput<{ region: string }>) =>
   defineConfig({
     workspaceDir: ws,
-    serviceRootDir: 'packages',
+    serviceDefaults: { rootDir: 'packages' },
     tokens: { region: 'eu' },
     infra,
     services: { web: {} },
@@ -52,7 +52,7 @@ describe('InfraManager', () => {
   test('is null for a config with no infra', async () => {
     const config = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
     });
     expect(await InfraManager.fromConfig(config)).toBeNull();
@@ -83,7 +83,7 @@ describe('InfraManager', () => {
       let hook: Record<string, string | undefined> = {};
       const config = defineConfig({
         workspaceDir: ws,
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         ...(env ? { env } : {}),
         infra: {
           'docker-compose': {
@@ -138,7 +138,7 @@ describe('InfraManager', () => {
     const { exec, calls } = scriptedDocker();
     const config = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       env: { vars: { DATA_DIR: '/srv/data', CACHE_DIR: '/srv/cache' } },
       infra: { 'docker-compose': {} },
       services: { web: {} },
@@ -160,7 +160,7 @@ describe('InfraManager', () => {
     let seen: unknown;
     const config = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       env: {
         additionalFiles: ({ profile }) => [
           { file: `.env.${profile}.pre`, before: '.env.<profile>' },

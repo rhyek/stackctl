@@ -207,7 +207,7 @@ describe('deps as a callback', () => {
       [
         "import { defineConfig } from 'stackctl';",
         'export default defineConfig({',
-        "  serviceRootDir: 'packages',",
+        "  serviceDefaults: { rootDir: 'packages' },",
         '  services: {',
         "    api: { deps: ({ profile }) => (profile === 'test' ? ['gateway'] : ['codegen', 'gateway']) },",
         '    codegen: {},',

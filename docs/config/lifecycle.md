@@ -13,7 +13,7 @@ Four things take hooks, each under its own `lifecycle`:
 
 ```ts
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   // the session itself
   session: {
     lifecycle: {
@@ -93,7 +93,9 @@ The session is ready once its `afterReady` has finished: `stackctl wait`, `start
 
 ### An application service
 
-Under `services.<name>.lifecycle`. The dev session runs them, around the service's dev process.
+Under `services.<name>.lifecycle`, and for every service under
+[`serviceDefaults.lifecycle`](./services.md#servicedefaults). The dev session runs them, around
+the service's dev process.
 
 | Hook          | Runs                                                                             | Receives                                        |
 | ------------- | -------------------------------------------------------------------------------- | ----------------------------------------------- |

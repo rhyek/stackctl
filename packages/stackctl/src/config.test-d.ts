@@ -30,6 +30,9 @@ import {
   type ResolvedReverseProxyServiceRoute,
   type ResolvedReverseProxyPathsRoute,
   type ServiceConfigInput,
+  type ServiceDefaultsInput,
+  type ServiceDirContext,
+  type ServiceRootDirContext,
   type ServiceEnvInput,
   type ServiceContext,
   type ServiceInput,
@@ -57,6 +60,7 @@ import type {
   ServiceConfigSchema,
 } from './config-schema';
 import type { EnvAdditionalFile, EnvFileAfter, EnvFileBefore, Envs, Profile } from './env';
+import type { HookExecResult } from './hook-exec';
 import {
   resolveEnv,
   type ControlClient,
@@ -95,14 +99,20 @@ import type {
   ResolvedInfra,
   ResolvedInfraService,
 } from './infra/types';
-import type { ServiceStartTrigger, ServiceStopTrigger } from './lifecycle/service-types';
+import type {
+  CommandCallback,
+  CommandContext,
+  ServiceStartContext,
+  ServiceStartTrigger,
+  ServiceStopTrigger,
+} from './lifecycle/service-types';
 import type { InfraServiceName, InfraServiceNameIn, ServiceName, ServiceNameIn } from './register';
 import type { SessionMode, SessionStartContext, SessionStopContext } from './session-lifecycle';
 
 describe('per-package tokens', () => {
   test('gives each package the config tokens plus its own, and nothing from a sibling', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test', proto: 'https' },
       services: {
         api: {
@@ -133,7 +143,7 @@ describe('per-package tokens', () => {
 
   test('exposes each package resolved tokens on the returned config', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { api: { tokens: { region: 'us-east' } }, web: {} },
     });
@@ -166,7 +176,10 @@ describe('package names', () => {
   });
 
   test('types the resolved package name as its own key', () => {
-    const config = defineConfig({ serviceRootDir: 'packages', services: { api: {}, web: {} } });
+    const config = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      services: { api: {}, web: {} },
+    });
     expectTypeOf(config.services.api.name).toEqualTypeOf<'api'>();
     expectTypeOf(config.services.web.name).toEqualTypeOf<'web'>();
   });
@@ -175,7 +188,7 @@ describe('package names', () => {
 describe('port', () => {
   test('hands callbacks a plain `number`, never `number | undefined`', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         literal: {
           port: 3000,
@@ -211,7 +224,7 @@ describe('port', () => {
 
   test('offers no port to a `port` callback or to workspace-wide urls', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       urls: [
         (ctx) => {
@@ -235,7 +248,7 @@ describe('port', () => {
 
   test('keeps the resolved port optional on the config, where it really can be absent', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { port: 3001 }, lib: {} },
     });
     expectTypeOf(config.services.api.port).toEqualTypeOf<number | undefined>();
@@ -246,7 +259,7 @@ describe('port', () => {
 describe('envs', () => {
   test('is a plain string record in every callback', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: {
           port: ({ envs }) => {
@@ -269,7 +282,7 @@ describe('key narrowing survives a config of nothing but callbacks', () => {
 
   test('a single package with only a port callback and a healthcheck callback', () => {
     const c = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: {
           port: ({ envs }) => Number(envs.API_PORT),
@@ -282,7 +295,7 @@ describe('key narrowing survives a config of nothing but callbacks', () => {
 
   test('a urls-only package', () => {
     const c = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { urls: [({ port }) => `http://localhost:${port}`] } },
     });
     expectTypeOf(c.services.api.name).toEqualTypeOf<'api'>();
@@ -290,7 +303,7 @@ describe('key narrowing survives a config of nothing but callbacks', () => {
 
   test('several packages, every one of them callbacks only', () => {
     const c = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { healthcheck: ({ port }) => `http://localhost:${port}/health` },
         web: { healthcheck: ({ port }) => `http://localhost:${port}/` },
@@ -313,7 +326,7 @@ describe('key narrowing survives a config of nothing but callbacks', () => {
 
   test('still narrows when only some packages are callbacks only', () => {
     const c = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { healthcheck: ({ port }) => `http://localhost:${port}/health` },
         lib: { selectable: false },
@@ -343,7 +356,7 @@ describe('reverseProxy.routes', () => {
 
   test('an entry with both `service` and `paths` does not compile', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         routes: [
@@ -358,7 +371,7 @@ describe('reverseProxy.routes', () => {
 
   test('targets are the service names and the infra service names, inline', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: {
         port: 4000,
@@ -395,7 +408,7 @@ describe('reverseProxy.routes', () => {
     expectTypeOf(config.services.api.tokens.region).toEqualTypeOf<string>();
     expectTypeOf<keyof NonNullable<NonNullable<typeof config.infra>['docker-compose']>['services']>().toEqualTypeOf<'mailpit' | 'store'>(); // oxfmt-ignore
     type Opts = Parameters<
-      typeof defineConfig<Record<never, never>, { web: unknown; api: unknown }, 'web' | 'api', 'packages', 'mail'> // oxfmt-ignore
+      typeof defineConfig<Record<never, never>, { web: unknown; api: unknown }, 'web' | 'api', 'rootDir', 'mail'> // oxfmt-ignore
     >[0];
     expectTypeOf<NonNullable<NonNullable<Opts['reverseProxy']>['routes']>[number]>().toEqualTypeOf<
       ReverseProxyRoute<'web' | 'api' | 'mail'>
@@ -408,7 +421,7 @@ describe('reverseProxy.routes', () => {
       store: {},
     } satisfies InfraServicesInput;
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         routes: [
@@ -423,7 +436,7 @@ describe('reverseProxy.routes', () => {
 
   test('a misspelled target does not compile, as `service` or in `paths`', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         routes: [
@@ -435,7 +448,7 @@ describe('reverseProxy.routes', () => {
       services: { web: { port: 3000 } },
     });
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         // @ts-expect-error -- 'wbe' is no service (TS2322)
@@ -446,7 +459,7 @@ describe('reverseProxy.routes', () => {
     });
     // Without infra, only the service names.
     type Opts = Parameters<
-      typeof defineConfig<Record<never, never>, { web: unknown }, 'web', 'packages'>
+      typeof defineConfig<Record<never, never>, { web: unknown }, 'web', 'rootDir'>
     >[0];
     expectTypeOf<NonNullable<NonNullable<Opts['reverseProxy']>['routes']>[number]>().toEqualTypeOf<
       ReverseProxyRoute<'web'>
@@ -461,13 +474,13 @@ describe('reverseProxy.routes', () => {
     ] satisfies ReverseProxyRoute<'api' | 'web' | 'mailpit'>[];
     const annotated: ReverseProxyRoute<'api' | 'web' | 'mailpit'>[] = routes;
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes },
       infra: { 'docker-compose': { services: { mailpit: { port: 8025 } } } },
       services: { api: { port: 3000 }, web: { port: 3001 } },
     });
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes: annotated },
       infra: { 'docker-compose': { services: { mailpit: { port: 8025 } } } },
       services: { api: { port: 3000 }, web: { port: 3001 } },
@@ -479,7 +492,7 @@ describe('reverseProxy.routes', () => {
 
   test('resolve with `subdomain` a list; the route and its kinds are typed', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes: [{ subdomain: 'api', service: 'api' }] },
       services: { api: { port: 3000 } },
     });
@@ -516,7 +529,7 @@ describe('reverseProxy.routes', () => {
 
   test('the typed names: `ServiceName` and `InfraServiceName`, each its own kind, read from `Register`', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: { 'docker-compose': { services: { mailpit: { port: 8025 }, db: {} } } },
       services: { api: {}, web: {} },
     });
@@ -537,13 +550,13 @@ describe('reverseProxy.routes', () => {
     expectTypeOf<InfraServiceName>().toEqualTypeOf<string>();
     expectTypeOf<ReverseProxyRoute['service']>().toEqualTypeOf<string | undefined>();
     // A config without infra registers no infra names.
-    const bare = defineConfig({ serviceRootDir: 'packages', services: { api: {} } });
+    const bare = defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { api: {} } });
     expectTypeOf<InfraServiceNameIn<{ infraServices: typeof bare.infra }>>().toEqualTypeOf<never>();
   });
 
   test('hands a callback the service, resolved; workspace-wide urls get none', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes: [{ subdomain: ['api', 'api-legacy'], service: 'api' }] },
       urls: [
         (ctx) => {
@@ -576,7 +589,7 @@ describe('reverseProxy.routes', () => {
 
   test('the services are under `services`: a `packages` key is not part of the config', () => {
     defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       services: {},
       // @ts-expect-error the application services go under `services`
       packages: { api: {} },
@@ -587,7 +600,7 @@ describe('reverseProxy.routes', () => {
 describe('infra service port and route', () => {
   test('a port callback gets the workspace context; both resolve on the service', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: {
         port: 4000,
@@ -623,7 +636,7 @@ describe('infra service port and route', () => {
 
   test("a `urls` callback gets the service's port and the service; the resolved urls are entries", () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       infra: {
         'docker-compose': {
@@ -652,7 +665,7 @@ describe('infra service port and route', () => {
 
   test('a service has no `shortName`', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         // @ts-expect-error `shortName` is not a service field
         web: { shortName: 'w' },
@@ -664,7 +677,7 @@ describe('infra service port and route', () => {
 describe('reverseProxy', () => {
   test('types the block on the options, with callbacks over the workspace context', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: {
         port: (ctx) => {
@@ -703,7 +716,7 @@ describe('reverseProxy', () => {
 
   test('keeps the service names narrowed with routes naming them, and a callback reading the proxy', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes: [{ subdomain: '*', paths: { '/docs/**': 'docs', '/**': 'web' } }] }, // oxfmt-ignore
       services: {
         web: { port: 3000, urls: [({ buildAddress }) => buildAddress()] },
@@ -715,7 +728,7 @@ describe('reverseProxy', () => {
 
   test('exposes the resolved block on the returned config', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, publicAddress: { domain: 'example.test', scheme: 'http' }, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
@@ -737,7 +750,7 @@ describe('reverseProxy', () => {
 
   test('still refuses an unknown key in reverseProxy, and in publicAddress', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         // @ts-expect-error -- the domain is `publicAddress.domain`
@@ -746,7 +759,7 @@ describe('reverseProxy', () => {
       services: { web: { port: 3000 } },
     });
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         // @ts-expect-error -- `publicAddress` takes `domain`, `scheme` and `port`: no `https`
@@ -757,7 +770,7 @@ describe('reverseProxy', () => {
   });
 
   test('there is no top-level publicOrigin callback', () => {
-    type Opts = DefineConfigOptions<TokenRecord, Record<string, unknown>, string, string>;
+    type Opts = DefineConfigOptions<TokenRecord, Record<string, unknown>, string, 'rootDir'>;
     expectTypeOf<Opts>().not.toHaveProperty('publicOrigin');
     expectTypeOf<Opts>().toHaveProperty('reverseProxy');
   });
@@ -766,7 +779,7 @@ describe('reverseProxy', () => {
 describe('reverseProxy publicAddress', () => {
   test('is optional; domain and scheme are required, port optional', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000 },
       services: { web: { port: 3000 } },
     });
@@ -786,7 +799,7 @@ describe('reverseProxy publicAddress', () => {
 
   test('takes an array of domains, literal or from the callback; resolves to the canonical one plus the list', () => {
     const literal = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: ['example.test', 'example.localhost'], scheme: 'https' },
@@ -796,7 +809,7 @@ describe('reverseProxy publicAddress', () => {
     expectTypeOf(literal.reverseProxy!.publicAddress.domain).toEqualTypeOf<string>();
     expectTypeOf(literal.reverseProxy!.publicAddress.domains).toEqualTypeOf<string[]>();
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: {
         port: 4000,
@@ -826,7 +839,7 @@ describe('the callbacks’ buildAddress', () => {
 
   test('is there, typed and never null, in every callback of a config with a reverseProxy', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         routes: [
@@ -901,7 +914,7 @@ describe('the callbacks’ buildAddress', () => {
 
   test('is there, typed the same, in a config without one', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       urls: [({ buildAddress }) => buildAddress()],
       infra: {
         'docker-compose': {
@@ -952,13 +965,17 @@ describe('the callbacks’ buildAddress', () => {
     expectTypeOf<InfraCallbackContext>().not.toHaveProperty('reverseProxy');
     expectTypeOf<InfraReadyContext>().not.toHaveProperty('reverseProxy');
     // Such a part fits a config with a proxy, and one without.
-    defineConfig({ serviceRootDir: 'apps', reverseProxy: { port: 4000 }, services: { web: part } });
-    defineConfig({ serviceRootDir: 'apps', services: { web: part } });
+    defineConfig({
+      serviceDefaults: { rootDir: 'apps' },
+      reverseProxy: { port: 4000 },
+      services: { web: part },
+    });
+    defineConfig({ serviceDefaults: { rootDir: 'apps' }, services: { web: part } });
   });
 
   test('rejects an option it does not take', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         web: {
           port: 3000,
@@ -984,7 +1001,7 @@ describe('publicOrigin', () => {
 
   test("is the parts, or a callback over the service's own envs and tokens", () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: { port: 4000, routes: [{ subdomain: '*', service: 'web' }] },
       infra: {
@@ -1032,7 +1049,7 @@ describe('publicOrigin', () => {
 
   test('rejects a field it does not take', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         // @ts-expect-error -- `publicOrigin` takes no `path` (TS2353)
         web: { port: 3000, publicOrigin: { subdomain: 'app', path: '/x' } },
@@ -1045,7 +1062,7 @@ describe('publicOrigin', () => {
 describe('deps as a callback', () => {
   test('receives the profile and the service context, typed from its tokens', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: {
         api: {
@@ -1067,7 +1084,7 @@ describe('deps as a callback', () => {
 
   test('returns entries checked against the service names', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         // @ts-expect-error `ghost` is not a service
         api: { deps: () => ['ghost'] },
@@ -1091,9 +1108,12 @@ describe('the removed build surface', () => {
     expectTypeOf<ServiceConfigInput>().not.toHaveProperty('subdomain');
   });
 
-  test('a resolved command is its name and `watches`', () => {
+  test('a resolved command is a script or a callback, with `watches`', () => {
     type Resolved = NonNullable<ResolvedServiceConfig<string>['command']>;
-    expectTypeOf<Resolved>().toEqualTypeOf<{ name: string; watches: boolean }>();
+    expectTypeOf<Resolved>().toEqualTypeOf<
+      | { kind: 'script'; name: string; watches: boolean }
+      | { kind: 'callback'; run: CommandCallback; watches: boolean }
+    >();
   });
 
   test('`ServiceType` is not exported', () => {
@@ -1103,31 +1123,200 @@ describe('the removed build surface', () => {
   });
 });
 
-describe('serviceRootDir', () => {
-  test('makes dir optional when set, required otherwise', () => {
-    type WithRoot = NonNullable<
-      Parameters<
-        typeof defineConfig<Record<never, never>, { api: unknown }, 'api', 'packages'>
-      >[0]['services']
-    >['api'];
-    type WithoutRoot = NonNullable<
-      Parameters<typeof defineConfig<Record<never, never>, { api: unknown }, 'api'>>[0]['services']
-    >['api'];
-    expectTypeOf<Pick<WithRoot, 'dir'>>().toEqualTypeOf<{ dir?: string }>();
-    expectTypeOf<Pick<WithoutRoot, 'dir'>>().toEqualTypeOf<{ dir: string }>();
+describe('serviceDefaults', () => {
+  type ServiceOf<DK extends keyof ServiceDefaultsInput> = NonNullable<
+    Parameters<
+      typeof defineConfig<Record<never, never>, { api: unknown }, 'api', DK>
+    >[0]['services']
+  >['api'];
+
+  test('with `rootDir` or `dir`, a service need not say where it lives', () => {
+    expectTypeOf<{ port: 1 }>().toExtend<ServiceOf<'rootDir'>>();
+    expectTypeOf<{ port: 1 }>().toExtend<ServiceOf<'dir'>>();
+    expectTypeOf<{ port: 1 }>().toExtend<ServiceOf<'dir' | 'rootDir' | 'command'>>();
   });
 
-  test('infers from a literal serviceRootDir, and the resolved dir is always a string', () => {
-    const config = defineConfig({ serviceRootDir: 'packages', services: { api: {} } });
+  test('without them, a service sets `dir` or `rootDir`', () => {
+    expectTypeOf<{ port: 1 }>().not.toExtend<ServiceOf<never>>();
+    expectTypeOf<{ port: 1 }>().not.toExtend<ServiceOf<'command'>>();
+    expectTypeOf<{ dir: string }>().toExtend<ServiceOf<never>>();
+    expectTypeOf<{ rootDir: string }>().toExtend<ServiceOf<'command'>>();
+  });
+
+  test('infers which defaults the config wrote, and the resolved dir is always a string', () => {
+    const config = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      services: { api: {}, job: { rootDir: 'workers' }, docs: { dir: '.' } },
+    });
     expectTypeOf(config.services.api.dir).toEqualTypeOf<string>();
-    expectTypeOf(config.serviceRootDir).toEqualTypeOf<string | undefined>();
+    expectTypeOf(config).not.toHaveProperty('serviceRootDir');
+    defineConfig({
+      serviceDefaults: {
+        dir: ({ rootDir, serviceName }) => `${rootDir ?? 'apps'}/${serviceName}`,
+        command: () => {},
+      },
+      services: { api: {} },
+    });
+    defineConfig({
+      serviceDefaults: { command: 'start' },
+      // @ts-expect-error `serviceDefaults` sets no `rootDir` or `dir`, so the service must
+      services: { api: {} },
+    });
+    defineConfig({
+      serviceDefaults: { command: async ({ run }) => run('dev') },
+      services: { api: { dir: 'apps/api' }, job: { rootDir: 'workers' } },
+    });
+    // @ts-expect-error with no `serviceDefaults`, a service sets `dir` or `rootDir`
+    defineConfig({ services: { api: {} } });
+  });
+
+  test('takes only its own options', () => {
+    defineConfig({
+      // @ts-expect-error `rootDirr` is not an option of `serviceDefaults`
+      serviceDefaults: { rootDir: 'apps', rootDirr: 'apps' },
+      services: { api: {} },
+    });
+    defineConfig({
+      // @ts-expect-error a `healthcheck` is a service's own
+      serviceDefaults: { rootDir: 'apps', healthcheck: '/health' },
+      services: { api: {} },
+    });
+  });
+
+  test('`dir` is called with the service and the rootDir that applies', () => {
+    defineConfig({
+      serviceDefaults: {
+        dir: (ctx) => {
+          expectTypeOf(ctx).toEqualTypeOf<ServiceDirContext>();
+          expectTypeOf(ctx.rootDir).toEqualTypeOf<string | undefined>();
+          expectTypeOf(ctx.serviceName).toEqualTypeOf<string>();
+          expectTypeOf(ctx.service).toEqualTypeOf<{
+            name: string;
+            tags: string[];
+            tokens: TokenRecord;
+          }>();
+          // A port can come from the service's `.env` files, which this directory decides.
+          expectTypeOf(ctx.service).not.toHaveProperty('port');
+          return ctx.service.name;
+        },
+      },
+      services: { api: {} },
+    });
+  });
+
+  test('`rootDir` is a string, or a callback over the service', () => {
+    defineConfig({
+      serviceDefaults: {
+        rootDir: ({ service: { tags } }) => (tags.includes('backend') ? 'backend' : 'frontend'),
+      },
+      // With a `rootDir` callback, a service need not say where it lives.
+      services: { api: { tags: ['backend'] }, web: {} },
+    });
+    defineConfig({
+      serviceDefaults: {
+        rootDir: (ctx) => {
+          expectTypeOf(ctx).toEqualTypeOf<ServiceRootDirContext>();
+          return 'apps';
+        },
+      },
+      services: { api: {} },
+    });
+    defineConfig({
+      serviceDefaults: { rootDir: 'apps' },
+      // @ts-expect-error a service's own `rootDir` is a string
+      services: { api: { rootDir: () => 'apps' } },
+    });
+  });
+});
+
+describe('a `command` callback', () => {
+  test("gets its service's start context, typed from the tokens, with `run` and `signal`", () => {
+    defineConfig({
+      tokens: { region: 'us' },
+      services: {
+        api: {
+          dir: 'apps/api',
+          tokens: { queue: 'jobs' },
+          command: async (ctx) => {
+            expectTypeOf(ctx).toExtend<CommandContext>();
+            expectTypeOf(ctx.profile).toEqualTypeOf<Profile>();
+            expectTypeOf(ctx.service.name).toEqualTypeOf<string>();
+            expectTypeOf(ctx.trigger).toEqualTypeOf<ServiceStartTrigger>();
+            expectTypeOf(ctx.signal).toEqualTypeOf<AbortSignal>();
+            expectTypeOf(ctx.tokens.region).toEqualTypeOf<'us'>();
+            expectTypeOf(ctx.tokens.queue).toEqualTypeOf<string>();
+            expectTypeOf(ctx.run('dev', ['--inspect'], { reject: false })).toEqualTypeOf<
+              Promise<HookExecResult>
+            >();
+            expectTypeOf(ctx.exec('node', ['server.js'])).toEqualTypeOf<Promise<HookExecResult>>();
+            await ctx.run('dev');
+          },
+        },
+      },
+    });
+  });
+
+  test('may be written with its options, and return what it likes', () => {
+    defineConfig({
+      services: {
+        api: { dir: 'apps/api', command: [({ run }) => run('dev'), { watches: false }] },
+        web: { dir: 'apps/web', command: ['start', { watches: false }] },
+        docs: { dir: 'apps/docs', command: null },
+      },
+    });
+  });
+
+  test('in `serviceDefaults`, sees the top-level tokens alone', () => {
+    defineConfig({
+      tokens: { region: 'us' },
+      serviceDefaults: {
+        rootDir: 'apps',
+        command: (ctx) => {
+          expectTypeOf(ctx.tokens.region).toEqualTypeOf<'us'>();
+          expectTypeOf(ctx.tokens).not.toHaveProperty('queue');
+          expectTypeOf(ctx.service.name).toEqualTypeOf<string>();
+        },
+      },
+      services: { api: { tokens: { queue: 'jobs' } } },
+    });
+  });
+
+  test('a default hook gets its service, and the top-level tokens', () => {
+    defineConfig({
+      tokens: { region: 'us' },
+      serviceDefaults: {
+        rootDir: 'apps',
+        lifecycle: {
+          beforeStart: async (ctx) => {
+            expectTypeOf(ctx).toExtend<ServiceStartContext>();
+            expectTypeOf(ctx.tokens.region).toEqualTypeOf<'us'>();
+            expectTypeOf(ctx.trigger).toEqualTypeOf<ServiceStartTrigger>();
+            expectTypeOf(ctx.service.name).toEqualTypeOf<string>();
+            expectTypeOf(ctx.tokens).not.toHaveProperty('queue');
+            await ctx.exec('docker', ['rm', '-f', ctx.service.name], { reject: false });
+          },
+          afterStop: (ctx) => {
+            expectTypeOf(ctx.trigger).toEqualTypeOf<ServiceStopTrigger>();
+          },
+        },
+      },
+      services: { api: { tokens: { queue: 'jobs' } } },
+    });
+  });
+
+  test('a default command is never `null`', () => {
+    defineConfig({
+      // @ts-expect-error a default command is a script or a callback
+      serviceDefaults: { rootDir: 'apps', command: null },
+      services: { api: {} },
+    });
   });
 });
 
 describe('infra callbacks', () => {
   test("type the context from the config's own tokens", () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       infra: {
         'docker-compose': {
@@ -1187,7 +1376,7 @@ describe('Profile', () => {
 describe('shorthands', () => {
   test('a provider takes true for {}', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: { 'docker-compose': true },
       reverseProxy: { port: 4000 },
       services: { web: { port: 3000 } },
@@ -1200,7 +1389,7 @@ describe('shorthands', () => {
 describe('env', () => {
   test('types the shorthand callback over the workspace context', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tier: 'dev' },
       env: (ctx) => {
         expectTypeOf(ctx.envs).toEqualTypeOf<Envs>();
@@ -1227,7 +1416,7 @@ describe('env', () => {
 
   test('types env.vars the same way, next to override', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tier: 'dev' },
       env: {
         vars: (ctx) => {
@@ -1252,7 +1441,7 @@ describe('env', () => {
 
   test('exposes the resolved variables on the returned config', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       env: { vars: { DATA_DIR: '/srv/data' } },
       services: { api: {} },
     });
@@ -1261,7 +1450,7 @@ describe('env', () => {
 
   test('hands an env.additionalFiles callback the profile, and gives back the file order', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       env: {
         additionalFiles: (ctx) => {
           expectTypeOf(ctx.profile).toEqualTypeOf<Profile>();
@@ -1305,10 +1494,15 @@ type Shape<T> = T extends (...args: never[]) => unknown
     ? { [K in keyof T]: Shape<T[K]> }
     : T;
 
-// The input types at their widest — any service names, any tokens, with `serviceRootDir` set so
-// `dir` is optional, as the schema has it.
-type WidestService = ServiceConfigInput<TokenRecord, TokenRecord, string, string>;
-type WidestConfig = DefineConfigOptions<TokenRecord, Record<string, TokenRecord>, string, string>;
+// The input types at their widest — any service names, any tokens, with `serviceDefaults.rootDir`
+// set so `dir` is optional, as the schema has it.
+type WidestService = ServiceConfigInput<TokenRecord, TokenRecord, string, 'rootDir'>;
+type WidestConfig = DefineConfigOptions<
+  TokenRecord,
+  Record<string, TokenRecord>,
+  string,
+  'rootDir'
+>;
 type SchemaService = v.InferInput<typeof ServiceConfigSchema>;
 type SchemaConfig = v.InferInput<typeof DefineConfigSchema>;
 
@@ -1320,8 +1514,12 @@ describe('the input types and the schemas', () => {
   });
 
   test('accept the same top-level fields', () => {
-    expectTypeOf<Shape<Omit<WidestConfig, 'services'>>>().toEqualTypeOf<
-      Shape<Omit<SchemaConfig, 'services'>>
+    // `serviceDefaults` apart: its type also carries the keys the config wrote.
+    expectTypeOf<Shape<Omit<WidestConfig, 'services' | 'serviceDefaults'>>>().toEqualTypeOf<
+      Shape<Omit<SchemaConfig, 'services' | 'serviceDefaults'>>
+    >();
+    expectTypeOf<Shape<ServiceDefaultsInput>>().toEqualTypeOf<
+      Shape<NonNullable<SchemaConfig['serviceDefaults']>>
     >();
     expectTypeOf<keyof WidestConfig['services']>().toEqualTypeOf<keyof SchemaConfig['services']>();
   });
@@ -1348,7 +1546,7 @@ describe('the input types and the schemas', () => {
   // `defineConfig` (callbacks run, `dir` inferred). The first kind must match the schema's
   // output, and no schema field may be missing from it.
   test('give back the fields the schema resolves as it resolves them', () => {
-    type FromSchema = 'selectable' | 'color' | 'autostart' | 'command' | 'logs';
+    type FromSchema = 'selectable' | 'color' | 'autostart' | 'logs';
     expectTypeOf<Pick<ResolvedServiceConfig<string>, FromSchema>>().toEqualTypeOf<
       Pick<v.InferOutput<typeof ServiceConfigSchema>, FromSchema>
     >();
@@ -1356,7 +1554,8 @@ describe('the input types and the schemas', () => {
     expectTypeOf<
       Exclude<
         keyof v.InferOutput<typeof ServiceConfigSchema>,
-        keyof ResolvedServiceConfig<string> | 'env'
+        // `rootDir` is settled into `dir`.
+        keyof ResolvedServiceConfig<string> | 'env' | 'rootDir'
       >
     >().toEqualTypeOf<never>();
   });
@@ -1365,7 +1564,7 @@ describe('the input types and the schemas', () => {
 describe('the provider and session lifecycle hooks', () => {
   test("the docker-compose provider's beforeStart gets the run's context and compose", () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { web: {} },
       infra: {
@@ -1403,7 +1602,7 @@ describe('the provider and session lifecycle hooks', () => {
   test("the docker-compose provider's afterStart and afterReady get the start context; its destroy hooks the destroy one", () => {
     type Tokens = { readonly domain: 'example.test' };
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { web: {} },
       infra: {
@@ -1434,7 +1633,7 @@ describe('the provider and session lifecycle hooks', () => {
 
   test("the session's beforeStart gets the session's context, and no infra", () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { web: {} },
       session: {
@@ -1456,7 +1655,7 @@ describe('the provider and session lifecycle hooks', () => {
 
   test("the session's afterStart and afterReady get the session's start context, as its beforeStart does", () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { web: {} },
       session: {
@@ -1480,7 +1679,7 @@ describe('the provider and session lifecycle hooks', () => {
   test("the session's beforeStop and afterStop get the session's context, as its beforeStart does", () => {
     expectTypeOf<SessionStopContext>().toEqualTypeOf<SessionStartContext>();
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: { web: {} },
       session: {
@@ -1505,7 +1704,7 @@ describe('the provider and session lifecycle hooks', () => {
 
   test("an application service's hooks get its merged tokens, a trigger and its details", () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.test' },
       services: {
         api: {
@@ -1558,7 +1757,7 @@ describe('infra hook context', () => {
 
   test("a docker-compose service's callbacks get the Docker Compose contexts", () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       infra: {
         'docker-compose': {
@@ -1650,7 +1849,7 @@ describe('the infra callbacks’ trigger', () => {
 
   test('a callback written inline gets its phase’s trigger', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       infra: {
         'docker-compose': {
@@ -1878,18 +2077,18 @@ describe('config split across files', () => {
       Record<string, DockerComposeServiceInput>
     >();
     expectTypeOf<ServiceInput<Names>>().toEqualTypeOf<
-      ServiceConfigInput<unknown, TokenRecord, Names, string>
+      ServiceConfigInput<unknown, TokenRecord, Names, 'rootDir'>
     >();
     expectTypeOf<ReverseProxyRoute<Names>[]>().toExtend<
       NonNullable<ReverseProxyInput<TokenRecord, Names>['routes']>
     >();
-    // `dir` is left to `defineConfig`, which knows whether `serviceRootDir` infers it.
+    // `dir` is left to `defineConfig`, which knows whether `serviceDefaults` infers it.
     expectTypeOf<ServiceInput>().toHaveProperty('dir').toEqualTypeOf<string | undefined>();
   });
 
   test('parts checked with satisfies keep the inference of an inline config', () => {
     const config = defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       tokens,
       services: { api, worker: { command: 'dev' } },
       infra: { 'docker-compose': { services: infraServices } },
@@ -1902,7 +2101,7 @@ describe('config split across files', () => {
       },
     });
     const inline = defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       tokens,
       services: { api: { command: 'dev', deps: ['worker'] }, worker: { command: 'dev' } },
     });
@@ -1916,13 +2115,13 @@ describe('config split across files', () => {
     // `reverseProxy.routes` may name are too, and a misspelled one compiles.
     const annotated: DockerComposeServicesInput<typeof tokens> = infraServices;
     const widened = defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       services: { web: {} },
       infra: { 'docker-compose': { services: annotated } },
     });
     expectTypeOf<keyof NonNullable<NonNullable<typeof widened.infra>['docker-compose']>['services']>().toEqualTypeOf<string>(); // oxfmt-ignore
     const kept = defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       services: { web: {} },
       infra: { 'docker-compose': { services: infraServices } },
     });
@@ -1948,7 +2147,10 @@ describe('services, optional', () => {
   });
 
   test('names stay narrowed when services are present', () => {
-    const cfg = defineConfig({ serviceRootDir: 'apps', services: { api: {}, web: {} } });
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'apps' },
+      services: { api: {}, web: {} },
+    });
     expectTypeOf<keyof typeof cfg.services>().toEqualTypeOf<'api' | 'web'>();
   });
 });
@@ -1966,14 +2168,14 @@ describe('services.<name>.env', () => {
 
   test('takes the callback form, as shorthand for vars', () => {
     defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       services: { api: { env: ({ envs }) => ({ A: envs.B }) } },
     });
   });
 
   test("gives its vars callback the service's tokens", () => {
     defineConfig({
-      serviceRootDir: 'apps',
+      serviceDefaults: { rootDir: 'apps' },
       tokens: { region: 'top' },
       services: {
         api: {
@@ -2003,7 +2205,7 @@ describe('services.<name>.env', () => {
 describe('tags', () => {
   test('resolve to a string array on a service and an infra service', () => {
     const config = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { tags: ['backend'] } },
       infra: { 'docker-compose': { services: { db: { tags: ['data'] } } } },
     });

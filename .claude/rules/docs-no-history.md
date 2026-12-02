@@ -4,6 +4,7 @@ paths:
   - "docs/index.md"
   - "docs/guide/*.md"
   - "docs/config/*.md"
+  - "docs/recipes/*.md"
   - "docs/reference/*.md"
   - "docs/ai/*.md"
   - "packages/stackctl/skills/stackctl/SKILL.md"

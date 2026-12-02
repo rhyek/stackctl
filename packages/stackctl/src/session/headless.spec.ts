@@ -69,6 +69,9 @@ afterEach(async () => {
 class StubProcess extends EventEmitter<ServiceProcessEvents> implements SupervisedProcess {
   state: ProcessState = 'idle';
   pid: number | null = null;
+  get pids(): number[] {
+    return this.pid === null ? [] : [this.pid];
+  }
   exitCode: number | null = null;
 
   constructor(
@@ -110,7 +113,7 @@ function setup(seams: Partial<SessionSeams>) {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'backend', scripts: { dev: 'node index.js' } })); // oxfmt-ignore
   const config = defineConfig({
     workspaceDir: root,
-    serviceRootDir: 'apps',
+    serviceDefaults: { rootDir: 'apps' },
     services: { backend: {} },
   } as unknown as Parameters<typeof defineConfig>[0]);
   const packages = Object.values(config.services) as AnyServiceConfig[];

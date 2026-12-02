@@ -55,7 +55,7 @@ beforeAll(async () => {
     [
       "import { defineConfig } from 'stackctl';",
       'export default defineConfig({',
-      "  serviceRootDir: 'apps',",
+      "  serviceDefaults: { rootDir: 'apps' },",
       '  services: {',
       "    api: { port: 21096, tags: ['backend'] },",
       "    web: { tags: ['browser'] },",

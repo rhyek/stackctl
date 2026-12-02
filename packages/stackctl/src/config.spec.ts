@@ -22,30 +22,81 @@ import {
 } from './config';
 import { envFileNames, packageEnvLayer } from './env';
 
-/** `defineConfig`'s options as seen with `serviceRootDir` set (so `dir` is optional). */
+/** `defineConfig`'s options as seen with `serviceDefaults.rootDir` set (so `dir` is optional). */
 type RootedOpts = Parameters<
-  typeof defineConfig<Record<never, never>, Record<string, unknown>, string, 'packages'>
+  typeof defineConfig<Record<never, never>, Record<string, unknown>, string, 'rootDir'>
 >[0];
 
 describe('command / autostart', () => {
-  test('resolves an omitted command to the `dev` default', () => {
-    const packages = Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { svc: {} } }).services,
-    );
-    expect(packages[0]!.command).toEqual({ name: 'dev', watches: true });
+  const commandOf = (command: unknown, defaults: Record<string, unknown> = {}) =>
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages', ...defaults },
+      services: { svc: command === undefined ? {} : { command } },
+    } as never).services['svc' as never]!['command' as never] as unknown;
+
+  test('resolves a callback, alone or with its options', () => {
+    const run = () => {};
+    expect(commandOf(run)).toEqual({ kind: 'callback', run, watches: true });
+    expect(commandOf([run, { watches: false }])).toEqual({
+      kind: 'callback',
+      run,
+      watches: false,
+    });
   });
 
   test('passes `command: null` through (no dev process)', () => {
-    const packages = Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { lib: { command: null } } }).services,
-    );
-    expect(packages[0]!.command).toBeNull();
+    expect(commandOf(null)).toBeNull();
+  });
+
+  test('a service with no command takes `serviceDefaults.command`', () => {
+    const run = () => {};
+    expect(commandOf(undefined, { command: run })).toEqual({
+      kind: 'callback',
+      run,
+      watches: true,
+    });
+    expect(commandOf(undefined, { command: ['start', { watches: false }] })).toEqual({
+      kind: 'script',
+      name: 'start',
+      watches: false,
+    });
+  });
+
+  test("a service's own command wins over `serviceDefaults.command`, `null` included", () => {
+    const run = () => {};
+    expect(commandOf('start', { command: run })).toEqual({
+      kind: 'script',
+      name: 'start',
+      watches: true,
+    });
+    expect(commandOf(null, { command: run })).toBeNull();
+  });
+
+  test('an explicit `command: undefined` takes the default', () => {
+    const run = () => {};
+    const config = defineConfig({
+      serviceDefaults: { rootDir: 'packages', command: run },
+      services: { svc: { command: undefined } },
+    });
+    expect(config.services.svc.command).toEqual({ kind: 'callback', run, watches: true });
+  });
+
+  test('`serviceDefaults.command` cannot be null', () => {
+    expect(() =>
+      defineConfig({
+        // @ts-expect-error a default command is a script or a callback
+        serviceDefaults: { rootDir: 'packages', command: null },
+        services: { svc: {} },
+      }),
+    ).toThrow(/serviceDefaults\.command/);
   });
 
   test('honors autostart and leaves it undefined (⇒ true) by default', () => {
     const packages = Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { a: { autostart: false }, b: {} } })
-        .services,
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: { a: { autostart: false }, b: {} },
+      }).services,
     );
     expect(packages[0]!.autostart).toBe(false);
     expect(packages[1]!.autostart).toBeUndefined();
@@ -53,43 +104,184 @@ describe('command / autostart', () => {
 });
 
 describe('defineConfig path resolution', () => {
-  test('infers dir from serviceRootDir + key, resolving path against cwd', () => {
-    const cfg = defineConfig({ serviceRootDir: 'apps', services: { svc: {}, '@scope/x': {} } });
+  test('infers dir from `serviceDefaults.rootDir` + key, resolving path against cwd', () => {
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'apps' },
+      services: { svc: {}, '@scope/x': {} },
+    });
     expect(cfg.services.svc.dir).toBe('apps/svc');
     expect(cfg.services.svc.resolvedDir).toBe(path.resolve(process.cwd(), 'apps/svc'));
     expect(cfg.services['@scope/x'].dir).toBe('apps/@scope/x');
   });
 
-  test('normalizes a trailing slash on serviceRootDir', () => {
-    const cfg = defineConfig({ serviceRootDir: 'apps/', services: { svc: {} } });
-    expect(cfg.services.svc.dir).toBe('apps/svc');
-  });
-
-  test('lets dir override the inferred directory', () => {
+  test('normalizes a trailing slash on a rootDir', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
-      services: { svc: { dir: 'apps/svc' }, other: {} },
+      serviceDefaults: { rootDir: 'apps/' },
+      services: { svc: {}, job: { rootDir: 'workers//' } },
     });
     expect(cfg.services.svc.dir).toBe('apps/svc');
-    expect(cfg.services.other.dir).toBe('packages/other');
+    expect(cfg.services.job.dir).toBe('workers/job');
   });
 
-  test('requires dir when there is no serviceRootDir, naming the package', () => {
+  test("a service's own rootDir wins over `serviceDefaults.rootDir`", () => {
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'apps' },
+      services: { svc: {}, job: { rootDir: 'workers' } },
+    });
+    expect(cfg.services.svc.dir).toBe('apps/svc');
+    expect(cfg.services.job.dir).toBe('workers/job');
+  });
+
+  test("a service's rootDir alone gives its directory", () => {
+    const cfg = defineConfig({ services: { job: { rootDir: 'workers' } } });
+    expect(cfg.services.job.dir).toBe('workers/job');
+  });
+
+  test("a service's dir is relative to the default rootDir", () => {
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      services: { svc: { dir: 'tools/svc' }, other: {}, here: { dir: '.' } },
+    });
+    expect(cfg.services.svc.dir).toBe('packages/tools/svc');
+    expect(cfg.services.other.dir).toBe('packages/other');
+    expect(cfg.services.here.dir).toBe('packages');
+  });
+
+  test("a service's dir is relative to its own rootDir, over the default one", () => {
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      services: { job: { rootDir: 'workers', dir: 'queue' }, docs: { rootDir: '.', dir: '.' } },
+    });
+    expect(cfg.services.job.dir).toBe('workers/queue');
+    expect(cfg.services.docs.dir).toBe('.');
+    expect(cfg.services.docs.resolvedDir).toBe(process.cwd());
+  });
+
+  test('with no rootDir, a dir is relative to the workspace', () => {
+    const cfg = defineConfig({ services: { svc: { dir: 'tools/svc' } } });
+    expect(cfg.services.svc.dir).toBe('tools/svc');
+    expect(cfg.services.svc.resolvedDir).toBe(path.resolve(process.cwd(), 'tools/svc'));
+  });
+
+  test('an absolute dir is taken as it is, whatever the rootDir', () => {
+    const abs = path.join(process.cwd(), 'elsewhere', 'svc');
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      services: { svc: { dir: abs } },
+    });
+    expect(cfg.services.svc.dir).toBe(abs);
+    expect(cfg.services.svc.resolvedDir).toBe(abs);
+  });
+
+  test('`serviceDefaults.dir` gives the directory under the rootDir, from the service', () => {
+    const seen: unknown[] = [];
+    const cfg = defineConfig({
+      tokens: { team: 'core' },
+      serviceDefaults: {
+        rootDir: 'apps',
+        dir: (ctx) => {
+          seen.push(ctx);
+          return `svc-${ctx.service.name}`;
+        },
+      },
+      services: {
+        api: { port: 21090, tags: ['backend', 'backend'], tokens: { team: 'api' } },
+        job: { rootDir: 'workers', port: () => 21091 },
+      },
+    });
+    expect(cfg.services.api.dir).toBe('apps/svc-api');
+    expect(cfg.services.job.dir).toBe('workers/svc-job');
+    expect(seen).toEqual([
+      {
+        rootDir: 'apps',
+        serviceName: 'api',
+        service: { name: 'api', tags: ['backend'], tokens: { team: 'api' } },
+      },
+      {
+        rootDir: 'workers',
+        serviceName: 'job',
+        service: { name: 'job', tags: [], tokens: { team: 'core' } },
+      },
+    ]);
+  });
+
+  test('`serviceDefaults.dir` gets an undefined rootDir when none is set', () => {
+    const cfg = defineConfig({
+      serviceDefaults: { dir: ({ rootDir, serviceName }) => `${String(rootDir)}-${serviceName}` },
+      services: { api: {} },
+    });
+    expect(cfg.services.api.dir).toBe('undefined-api');
+  });
+
+  test('`serviceDefaults.rootDir` can be a callback over the service', () => {
+    const cfg = defineConfig({
+      serviceDefaults: {
+        rootDir: ({ service: { tags } }) => (tags.includes('backend') ? 'backend' : 'frontend'),
+      },
+      services: {
+        api: { tags: ['backend'] },
+        web: {},
+        admin: { dir: 'tools/admin' },
+        job: { rootDir: 'workers' },
+      },
+    });
+    expect(cfg.services.api.dir).toBe('backend/api');
+    expect(cfg.services.web.dir).toBe('frontend/web');
+    expect(cfg.services.admin.dir).toBe('frontend/tools/admin');
+    expect(cfg.services.job.dir).toBe('workers/job');
+  });
+
+  test('rejects a `serviceDefaults.rootDir` callback that returns no string, naming it', () => {
     expect(() =>
-      // @ts-expect-error dir is required without serviceRootDir
+      defineConfig({
+        serviceDefaults: { rootDir: (() => 42) as never },
+        services: { svc: {} },
+      }),
+    ).toThrow(/serviceDefaults\.rootDir returned 42 for svc/);
+  });
+
+  test("a service's own dir wins over `serviceDefaults.dir`", () => {
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'apps', dir: () => 'never' },
+      services: { svc: { dir: 'tools/svc' } },
+    });
+    expect(cfg.services.svc.dir).toBe('apps/tools/svc');
+  });
+
+  test('rejects a `serviceDefaults.dir` that returns no string, naming it', () => {
+    expect(() =>
+      defineConfig({
+        serviceDefaults: { dir: (() => undefined) as never },
+        services: { svc: {} },
+      }),
+    ).toThrow(/serviceDefaults\.dir returned undefined for svc/);
+  });
+
+  test('rejects `serviceRootDir` as an unknown key', () => {
+    expect(() =>
+      defineConfig({
+        serviceRootDir: 'apps',
+        services: { svc: { dir: 'apps/svc' } },
+      } as never),
+    ).toThrow('serviceRootDir: Invalid key: Expected never but received "serviceRootDir"');
+  });
+
+  test('requires dir when nothing gives the service a directory, naming it', () => {
+    expect(() =>
+      // @ts-expect-error a service needs a `dir` or a `rootDir` when `serviceDefaults` gives neither
       defineConfig({ services: { svc: { port: 3000 } } }),
-    ).toThrow(/svc has no `dir`, and the config sets no `serviceRootDir` to infer it from/);
+    ).toThrow(/svc has no `dir` or `rootDir`, and `serviceDefaults` sets neither/);
   });
 
   test('honors explicit dir and workspaceDir', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: '/repo',
         services: { svc: { dir: 'apps/svc' } },
       }).services,
     );
-    expect(packages[0]!.resolvedDir).toBe(path.resolve('/repo', 'apps/svc'));
+    expect(packages[0]!.resolvedDir).toBe(path.resolve('/repo', 'packages/apps/svc'));
   });
 });
 
@@ -148,10 +340,10 @@ describe('dir and workspaceDir, relative or absolute', () => {
     expect(cfg.services.api.resolvedDir).toBe(path.join(ws, 'apps/api'));
   });
 
-  test('takes an absolute serviceRootDir inside the workspace', () => {
+  test('takes an absolute rootDir inside the workspace', () => {
     const cfg = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: path.join(ws, 'apps'),
+      serviceDefaults: { rootDir: path.join(ws, 'apps') },
       services: { api: {} },
     });
     expect(cfg.services.api.resolvedDir).toBe(path.join(ws, 'apps/api'));
@@ -174,6 +366,78 @@ describe('dir and workspaceDir, relative or absolute', () => {
     expect(() =>
       defineConfig({ workspaceDir: ws, services: { api: { dir: `${ws}-other` } } }),
     ).toThrow('which is outside the workspace');
+  });
+
+  test('rejects a default rootDir that puts a service outside the workspace', () => {
+    expect(() =>
+      defineConfig({
+        workspaceDir: ws,
+        serviceDefaults: { rootDir: '../out' },
+        services: { api: {} },
+      }),
+    ).toThrow(
+      `services.api is at "../out/api" (serviceDefaults.rootDir "../out"), which is outside the workspace (${ws})`,
+    );
+  });
+
+  test("rejects a service's own rootDir outside the workspace", () => {
+    expect(() =>
+      defineConfig({
+        workspaceDir: ws,
+        serviceDefaults: { rootDir: 'apps' },
+        services: { api: { rootDir: '../out' } },
+      }),
+    ).toThrow(
+      `services.api is at "../out/api" (its rootDir "../out"), which is outside the workspace (${ws})`,
+    );
+  });
+
+  test('rejects a rootDir callback that returns a directory outside the workspace', () => {
+    const outside = path.dirname(ws);
+    expect(() =>
+      defineConfig({
+        workspaceDir: ws,
+        serviceDefaults: { rootDir: () => outside },
+        services: { api: {} },
+      }),
+    ).toThrow(
+      `services.api is at "${path.join(outside, 'api')}" (serviceDefaults.rootDir "${outside}"), which is outside the workspace (${ws})`,
+    );
+  });
+
+  test('rejects a `serviceDefaults.dir` that leaves the workspace from under the rootDir', () => {
+    expect(() =>
+      defineConfig({
+        workspaceDir: ws,
+        serviceDefaults: { rootDir: 'apps', dir: ({ service }) => `../../${service.name}` },
+        services: { api: {} },
+      }),
+    ).toThrow(
+      `services.api is at "../api" (serviceDefaults.rootDir "apps", serviceDefaults.dir "../../api"), which is outside the workspace (${ws})`,
+    );
+  });
+
+  test("rejects a service's dir that leaves the workspace from under its rootDir", () => {
+    expect(() =>
+      defineConfig({
+        workspaceDir: ws,
+        serviceDefaults: { rootDir: 'apps' },
+        services: { api: { dir: '../../api' } },
+      }),
+    ).toThrow(
+      `services.api is at "../api" (serviceDefaults.rootDir "apps", its dir "../../api"), which is outside the workspace (${ws})`,
+    );
+  });
+
+  test('takes a dir that climbs out of its rootDir and stays in the workspace', () => {
+    const cfg = defineConfig({
+      workspaceDir: ws,
+      serviceDefaults: { rootDir: 'apps' },
+      services: { tool: { dir: '../tools/tool' }, root: { dir: '..' } },
+    });
+    expect(cfg.services.tool.dir).toBe('tools/tool');
+    expect(cfg.services.tool.resolvedDir).toBe(path.join(ws, 'tools/tool'));
+    expect(cfg.services.root.resolvedDir).toBe(ws);
   });
 
   test("rejects the old `relativeDir` key with the validator's own error", () => {
@@ -271,18 +535,22 @@ describe('dir and workspaceDir, relative or absolute', () => {
 
 describe('meta defaults', () => {
   test('leaves apiPort undefined when unset (random port chosen at startup)', () => {
-    const cfg = defineConfig({ serviceRootDir: 'packages', services: { svc: {} } });
+    const cfg = defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });
     expect(cfg.apiPort).toBeUndefined();
   });
 
   test('passes through a pinned apiPort and exposes it via getLoadedConfig', () => {
-    const cfg = defineConfig({ serviceRootDir: 'packages', apiPort: 5000, services: { svc: {} } });
+    const cfg = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      apiPort: 5000,
+      services: { svc: {} },
+    });
     expect(cfg.apiPort).toBe(5000);
     expect(getLoadedConfig()?.apiPort).toBe(5000);
   });
 
   test("defaults envFiles to the development profile's set", () => {
-    const cfg = defineConfig({ serviceRootDir: 'packages', services: { svc: {} } });
+    const cfg = defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });
     const files = ['.env', '.env.local', '.env.development', '.env.development.local'];
     expect(cfg.envFiles).toEqual(files);
     expect(cfg.profile).toBe('development');
@@ -291,7 +559,7 @@ describe('meta defaults', () => {
   test('follows STACKCTL_PROFILE for both envFiles and profile', () => {
     process.env.STACKCTL_PROFILE = 'test';
     try {
-      const cfg = defineConfig({ serviceRootDir: 'packages', services: { svc: {} } });
+      const cfg = defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });
       const files = ['.env', '.env.local', '.env.test', '.env.test.local'];
       expect(cfg.envFiles).toEqual(files);
       expect(cfg.profile).toBe('test');
@@ -303,7 +571,7 @@ describe('meta defaults', () => {
   test('rejects the removed env.files option instead of silently ignoring it', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error - `files` was removed; the schema must say so rather than strip it.
         env: { files: ['.env', '.env.test'] },
         services: { svc: {} },
@@ -313,7 +581,7 @@ describe('meta defaults', () => {
 
   test('carries env.override through to the resolved config', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       env: { override: ['NODE_OPTIONS'] },
       services: { svc: {} },
     });
@@ -322,12 +590,13 @@ describe('meta defaults', () => {
 
   test('carries env.decrypt through to the resolved config, off unless set', () => {
     const decrypting = (env?: { decrypt: boolean }) =>
-      defineConfig({ serviceRootDir: 'packages', env, services: { svc: {} } }).envDecrypt;
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, env, services: { svc: {} } })
+        .envDecrypt;
     expect(decrypting()).toBe(false);
     expect(decrypting({ decrypt: true })).toBe(true);
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error - `decrypt` is a boolean.
         env: { decrypt: 'yes' },
         services: { svc: {} },
@@ -336,13 +605,13 @@ describe('meta defaults', () => {
   });
 
   test('defaults logTimestamps to true', () => {
-    const cfg = defineConfig({ serviceRootDir: 'packages', services: { svc: {} } });
+    const cfg = defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });
     expect(cfg.logTimestamps).toBe(true);
   });
 
   test('honors a logs.timestamps override', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       logs: { timestamps: false },
       services: { svc: {} },
     });
@@ -352,13 +621,13 @@ describe('meta defaults', () => {
 
 describe('service lifecycle hooks', () => {
   const config = (service: unknown) => () =>
-    defineConfig({ serviceRootDir: 'packages', services: { api: service } } as never);
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { api: service } } as never);
 
   test("keeps a service's lifecycle callbacks by identity", () => {
     const beforeStart = async () => {};
     const afterStop = () => {};
     const resolved = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { lifecycle: { beforeStart, afterStop } } },
     });
     expect(resolved.services.api.lifecycle?.beforeStart).toBe(beforeStart);
@@ -374,14 +643,78 @@ describe('service lifecycle hooks', () => {
   test('rejects a service callback outside lifecycle', () => {
     expect(config({ beforeStart: async () => {} })).toThrow(/services\.api.*beforeStart/);
   });
+
+  test('a service with no hook of its own takes the one in `serviceDefaults.lifecycle`', () => {
+    const beforeStart = async () => {};
+    const resolved = defineConfig({
+      serviceDefaults: { rootDir: 'packages', lifecycle: { beforeStart } },
+      services: { api: {}, web: { lifecycle: { afterStop: () => {} } } },
+    });
+    expect(resolved.services.api.lifecycle?.beforeStart).toBe(beforeStart);
+    expect(resolved.services.web.lifecycle?.beforeStart).toBe(beforeStart);
+    expect(resolved.services.api.lifecycle?.afterStop).toBeUndefined();
+  });
+
+  test("a hook both set runs the default first, then the service's own, with the same context", async () => {
+    const ran: string[] = [];
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const resolved = defineConfig({
+      serviceDefaults: {
+        rootDir: 'packages',
+        lifecycle: {
+          beforeStart: async (ctx) => {
+            await tick();
+            ran.push(`default ${ctx.service.name}`);
+          },
+        },
+      },
+      services: {
+        api: { lifecycle: { beforeStart: (ctx) => void ran.push(`own ${ctx.service.name}`) } },
+      },
+    });
+    await resolved.services.api.lifecycle!.beforeStart!({ service: { name: 'api' } } as never);
+    expect(ran).toEqual(['default api', 'own api']);
+  });
+
+  test("a default hook that fails keeps the service's own from running", async () => {
+    const ran: string[] = [];
+    const resolved = defineConfig({
+      serviceDefaults: {
+        rootDir: 'packages',
+        lifecycle: {
+          beforeStop: () => {
+            throw new Error('default failed');
+          },
+        },
+      },
+      services: { api: { lifecycle: { beforeStop: () => void ran.push('own') } } },
+    });
+    await expect(resolved.services.api.lifecycle!.beforeStop!({} as never)).rejects.toThrow(
+      'default failed',
+    );
+    expect(ran).toEqual([]);
+  });
+
+  test('rejects a default callback that is not a function', () => {
+    expect(() =>
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages', lifecycle: { beforeStart: 'x' } },
+        services: { api: {} },
+      } as never),
+    ).toThrow(
+      'serviceDefaults.lifecycle.beforeStart: Invalid type: Expected Function but received "x"',
+    );
+  });
 });
 
 describe('logs (per-package)', () => {
   test('passes a logs.formatter through unchanged (not a validating wrapper)', () => {
     const fmt = (line: string): string => `[fmt] ${line}`;
     const packages = Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { svc: { logs: { formatter: fmt } } } })
-        .services,
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: { svc: { logs: { formatter: fmt } } },
+      }).services,
     );
     expect(packages[0]!.logs?.formatter).toBe(fmt);
     expect(packages[0]!.logs?.formatter!('hi')).toBe('[fmt] hi');
@@ -390,7 +723,7 @@ describe('logs (per-package)', () => {
   test('stores a package-level logs.timestamps override', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { a: { logs: { timestamps: true } }, b: {} },
       }).services,
     );
@@ -400,7 +733,7 @@ describe('logs (per-package)', () => {
 
   test('leaves logs undefined when not set', () => {
     const packages = Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { svc: {} } }).services,
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } }).services,
     );
     expect(packages[0]!.logs).toBeUndefined();
   });
@@ -408,7 +741,7 @@ describe('logs (per-package)', () => {
   test('rejects a non-function logs.formatter', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error logs.formatter must be a function
         services: { svc: { logs: { formatter: 'nope' } } },
       }),
@@ -420,7 +753,7 @@ describe('tokens', () => {
   test('merges the package tokens over the config tokens, package winning', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         tokens: { domain: 'example.com', scheme: 'https' },
         services: {
           api: {
@@ -436,7 +769,7 @@ describe('tokens', () => {
   test('keeps one package tokens out of another package', () => {
     const seen: (string | undefined)[] = [];
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { tokens: { region: 'us-east' } },
         web: {
@@ -453,7 +786,7 @@ describe('tokens', () => {
   test('gives a package with no tokens of its own just the config tokens', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         tokens: { domain: 'example.com' },
         services: { web: { healthcheck: ({ tokens }) => `https://${tokens.domain}` } },
       }).services,
@@ -463,7 +796,7 @@ describe('tokens', () => {
 
   test('hands workspace-wide urls only the config tokens', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       urls: [({ tokens }) => `https://status.${tokens.domain}`],
       services: { api: { tokens: { region: 'us-east' } } },
@@ -478,7 +811,7 @@ describe('tokens', () => {
   // oxlint-disable-next-line vitest/expect-expect
   test('types each package tokens from what it declares', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       services: {
         api: {
@@ -506,7 +839,7 @@ describe('tokens', () => {
   // oxlint-disable-next-line vitest/expect-expect
   test('keeps sibling tokens exact when a package omits tokens entirely', () => {
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       services: {
         // declares tokens, and still gets exact types despite the siblings below
@@ -531,7 +864,7 @@ describe('tokens', () => {
   test('rejects a non-string token value', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           // @ts-expect-error token values must be strings
           api: { tokens: { port: 8080 } },
@@ -543,7 +876,7 @@ describe('tokens', () => {
   test('type-checks deps against the package keys', () => {
     // The valid direction compiles and loads.
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { healthcheck: 'http://localhost/health' },
         web: { deps: [{ service: 'api', wait: true }] },
@@ -552,7 +885,7 @@ describe('tokens', () => {
     // The invalid direction is a compile error *and* a load-time error.
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           api: {},
           edge: {
@@ -564,7 +897,7 @@ describe('tokens', () => {
     ).toThrow(/deps "ghost"/);
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           api: {},
           edge: {
@@ -579,14 +912,14 @@ describe('tokens', () => {
 
 describe('package keys', () => {
   test('rejects an integer-like package name (JS would reorder the keys)', () => {
-    expect(() => defineConfig({ serviceRootDir: 'packages', services: { 2: {} } })).toThrow(
-      /is a number/,
-    );
+    expect(() =>
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { 2: {} } }),
+    ).toThrow(/is a number/);
   });
 
   test('preserves declaration order of the keys', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { zebra: {}, alpha: {}, middle: {} },
     });
     expect(Object.keys(cfg.services)).toEqual(['zebra', 'alpha', 'middle']);
@@ -594,7 +927,7 @@ describe('package keys', () => {
 
   test('exposes each package resolved tokens on the config', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       services: { api: { tokens: { region: 'us-east' } }, web: {} },
     });
@@ -607,7 +940,7 @@ describe('url/healthcheck callbacks', () => {
   test('resolves a healthcheck callback with the package port', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           core: { port: 3001, healthcheck: ({ port }) => `http://localhost:${port}/health` },
         },
@@ -619,7 +952,7 @@ describe('url/healthcheck callbacks', () => {
   test('hands the config tokens to a callback (string and object urls)', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         tokens: { domain: 'example.com', proxyport: '8443' },
         services: {
           web: {
@@ -639,7 +972,7 @@ describe('url/healthcheck callbacks', () => {
   test('resolves callbacks inside a per-package array (same-line) url entry, keeping its shape', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         tokens: { domain: 'example.com' },
         services: {
           web: {
@@ -664,7 +997,7 @@ describe('url/healthcheck callbacks', () => {
     // Interpolation is gone: a `$port` in a literal is just a character sequence now.
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           core: {
             port: 3001,
@@ -681,7 +1014,7 @@ describe('url/healthcheck callbacks', () => {
   test('reports the package and field when a callback returns a non-string', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error a url callback must return a string
         services: { core: { port: 3001, healthcheck: ({ port }) => port } },
       }),
@@ -694,7 +1027,7 @@ describe('url/healthcheck callbacks', () => {
   test('throws, naming the package, when a callback reads a port the package has not declared', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           core: {
             healthcheck: ({ port }) => `http://localhost:${port}/health`,
@@ -706,7 +1039,7 @@ describe('url/healthcheck callbacks', () => {
 
   test('leaves a portless package alone when its callbacks never read the port', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { host: 'example.test' },
       services: {
         core: { selectable: true, healthcheck: ({ tokens }) => `https://${tokens.host}/health` },
@@ -721,8 +1054,10 @@ describe('healthcheck', () => {
   const health = (api: NonNullable<RootedOpts['services']>[string]) =>
     Object.values(
       // tsc rejects `{ api }` without the cast.
-      defineConfig({ serviceRootDir: 'packages', services: { api } as RootedOpts['services'] })
-        .services,
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: { api } as RootedOpts['services'],
+      }).services,
     )[0]!.healthcheck;
 
   test('normalizes a bare URL to `{ url, timeout }` with the default timeout', () => {
@@ -741,7 +1076,7 @@ describe('healthcheck', () => {
 
   test('resolves a callback inside the object form, with the package context', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { host: 'api.internal' },
       services: {
         api: {
@@ -769,7 +1104,7 @@ describe('healthcheck', () => {
   test('names the package and field when a callback in the object form returns a non-string', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error a url callback must return a string
         services: { api: { port: 3001, healthcheck: { url: ({ port }) => port } } },
       }),
@@ -780,7 +1115,7 @@ describe('healthcheck', () => {
     expect(
       () =>
         defineConfig({
-          serviceRootDir: 'packages',
+          serviceDefaults: { rootDir: 'packages' },
           // @ts-expect-error `timout` is not a healthcheck option
           services: { api: { healthcheck: { url: 'http://localhost/health', timout: 9000 } } },
         }),
@@ -794,7 +1129,7 @@ describe('healthcheck', () => {
     for (const timeout of [0, -1, 1.5]) {
       expect(() =>
         defineConfig({
-          serviceRootDir: 'packages',
+          serviceDefaults: { rootDir: 'packages' },
           services: { api: { healthcheck: { url: 'http://localhost/health', timeout } } },
         }),
       ).toThrow(/invalid stackctl config/);
@@ -804,7 +1139,7 @@ describe('healthcheck', () => {
   test('satisfies a wait on a healthcheck declared in the object form', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: {
           api: { healthcheck: { url: 'http://localhost/health', timeout: 3000 } },
           web: { deps: [{ service: 'api', wait: true }] },
@@ -817,7 +1152,7 @@ describe('healthcheck', () => {
 describe('top-level urls', () => {
   test('resolves a callback in a bare-string top-level url', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       urls: [({ tokens }) => `https://grafana.${tokens.domain}`],
       services: { svc: {} },
@@ -827,7 +1162,7 @@ describe('top-level urls', () => {
 
   test('resolves a callback in an object top-level url and keeps the label', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com', proxyport: '8443' },
       urls: [
         {
@@ -842,7 +1177,7 @@ describe('top-level urls', () => {
 
   test('resolves callbacks inside a top-level array (same-line) url entry, keeping its shape', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { domain: 'example.com' },
       urls: [
         [
@@ -860,7 +1195,7 @@ describe('top-level urls', () => {
 
   test('leaves a literal top-level url verbatim', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       urls: ['https://dashboard.internal'],
       services: { svc: {} },
     });
@@ -868,14 +1203,14 @@ describe('top-level urls', () => {
   });
 
   test('leaves urls undefined when none are given', () => {
-    const cfg = defineConfig({ serviceRootDir: 'packages', services: { svc: {} } });
+    const cfg = defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });
     expect(cfg.urls).toBeUndefined();
   });
 
   test('throws when a top-level url callback reads a port (those links have no package)', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error a workspace-wide url has no package, so no `port` in its context
         urls: [({ port }) => `http://localhost:${port}`],
         services: { svc: { port: 3001 } },
@@ -887,26 +1222,36 @@ describe('top-level urls', () => {
 describe('command', () => {
   const cmd = (fields: object) =>
     Object.values(
-      defineConfig({ serviceRootDir: 'packages', services: { a: { ...fields } } }).services,
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { a: { ...fields } } })
+        .services,
     )[0]!.command;
 
   test('defaults to dev / watches:true when omitted', () => {
-    expect(cmd({})).toEqual({ name: 'dev', watches: true });
+    expect(cmd({})).toEqual({ kind: 'script', name: 'dev', watches: true });
   });
 
   test('accepts a bare string (defaults watches:true)', () => {
-    expect(cmd({ command: 'start' })).toEqual({ name: 'start', watches: true });
+    expect(cmd({ command: 'start' })).toEqual({
+      kind: 'script',
+      name: 'start',
+      watches: true,
+    });
   });
 
   test('a tuple keeps watches:false', () => {
     expect(cmd({ command: ['start', { watches: false }] })).toEqual({
+      kind: 'script',
       name: 'start',
       watches: false,
     });
   });
 
   test('an empty options object defaults to watches:true', () => {
-    expect(cmd({ command: ['start', {}] })).toEqual({ name: 'start', watches: true });
+    expect(cmd({ command: ['start', {}] })).toEqual({
+      kind: 'script',
+      name: 'start',
+      watches: true,
+    });
   });
 
   test('rejects command builds and cleans', () => {
@@ -928,7 +1273,7 @@ describe('command', () => {
   test('getDevScript returns the configured command name, else dev', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { a: { command: 'start' }, b: {}, c: {} },
       }).services,
     );
@@ -943,20 +1288,20 @@ describe('validation', () => {
 
   test('rejects a number that is Infinity or NaN', () => {
     for (const port of [Infinity, NaN]) {
-      expect(define({ serviceRootDir: 'packages', apiPort: port, services: {} })).toThrow(
-        'invalid stackctl config:\n  - apiPort: Invalid',
-      );
-      expect(define({ serviceRootDir: 'packages', services: { api: { port } } })).toThrow(
-        'invalid stackctl config:\n  - services.api.port: Invalid',
-      );
+      expect(
+        define({ serviceDefaults: { rootDir: 'packages' }, apiPort: port, services: {} }),
+      ).toThrow('invalid stackctl config:\n  - apiPort: Invalid');
+      expect(
+        define({ serviceDefaults: { rootDir: 'packages' }, services: { api: { port } } }),
+      ).toThrow('invalid stackctl config:\n  - services.api.port: Invalid');
     }
   });
 
   test('rejects the object form of `deps`', () => {
     for (const deps of [{ runtime: ['lib'] }, { build: ['lib'] }]) {
-      expect(define({ serviceRootDir: 'packages', services: { lib: {}, api: { deps } } })).toThrow(
-        'services.api.deps: Invalid type: Expected (Array | Function) but received Object',
-      );
+      expect(
+        define({ serviceDefaults: { rootDir: 'packages' }, services: { lib: {}, api: { deps } } }),
+      ).toThrow('services.api.deps: Invalid type: Expected (Array | Function) but received Object');
     }
   });
 
@@ -968,7 +1313,10 @@ describe('validation', () => {
       ['shortName', 'w'],
     ] as const) {
       expect(
-        define({ serviceRootDir: 'packages', services: { api: {}, web: { [key]: value } } }),
+        define({
+          serviceDefaults: { rootDir: 'packages' },
+          services: { api: {}, web: { [key]: value } },
+        }),
       ).toThrow(
         new RegExp(`services\\.web\\.${key}: Invalid key: Expected never but received "${key}"`),
       );
@@ -1006,7 +1354,7 @@ describe('validation', () => {
   test('throws when a wait targets a package without a healthcheck', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { a: { deps: [{ service: 'b', wait: true }] }, b: {} },
       }),
     ).toThrow('a waits for "b" (deps), but that service has no `healthcheck` to wait on.');
@@ -1014,7 +1362,7 @@ describe('validation', () => {
 
   test('a dep without `wait` needs no healthcheck', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { a: { deps: ['b', { service: 'c' }] }, b: {}, c: {} },
     });
     expect(cfg.services.a.deps).toEqual([
@@ -1026,7 +1374,7 @@ describe('validation', () => {
   test('throws when a dep names a missing package, naming it', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error also a compile error — the load-time check is the backstop
         services: { a: { deps: ['ghost'] } },
       }),
@@ -1036,7 +1384,7 @@ describe('validation', () => {
   test('accepts deps that name real packages', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { a: { deps: ['b'] }, b: {} },
       }).services,
     );
@@ -1063,7 +1411,7 @@ describe('deps as a callback', () => {
   function inMode(profile: string) {
     process.env.STACKCTL_PROFILE = profile;
     return defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       workspaceDir: ws,
       services: {
         api: { deps: ({ profile }) => (profile === 'test' ? ['gateway'] : ['codegen', 'gateway']) },
@@ -1078,7 +1426,7 @@ describe('deps as a callback', () => {
     fs.writeFileSync(path.join(ws, 'packages/api/.env.test'), 'GATEWAY=on\n');
     const seen: unknown[] = [];
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       workspaceDir: ws,
       tokens: { region: 'eu' },
       services: {
@@ -1106,7 +1454,7 @@ describe('deps as a callback', () => {
   test('a name it returns that is no service fails at load, as the array form does', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         // @ts-expect-error also a compile error — the load-time check is the backstop
         services: { api: { deps: () => ['ghost'] } },
@@ -1117,7 +1465,7 @@ describe('deps as a callback', () => {
   test('a wait it returns on a service with no healthcheck fails at load', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { deps: () => [{ service: 'gateway', wait: true }] }, gateway: {} },
       }),
@@ -1127,7 +1475,7 @@ describe('deps as a callback', () => {
   test('one that throws fails with the error and the service name', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: {
           api: {
@@ -1145,7 +1493,7 @@ describe('deps as a callback', () => {
     for (const deps of [[entry], () => [entry]]) {
       expect(() =>
         defineConfig({
-          serviceRootDir: 'packages',
+          serviceDefaults: { rootDir: 'packages' },
           workspaceDir: ws,
           // `as never`: a config that reaches stackctl unchecked (plain JS).
           services: { api: { deps: deps as never }, gateway: {} },
@@ -1157,7 +1505,7 @@ describe('deps as a callback', () => {
   test('one that returns no array fails, naming the service', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         // @ts-expect-error the callback must return the entries
         services: { api: { deps: () => 'gateway' }, gateway: {} },
@@ -1168,7 +1516,7 @@ describe('deps as a callback', () => {
 
 describe('registry + findService', () => {
   test('populates the registry on define and looks packages up by name', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { alpha: {}, beta: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { alpha: {}, beta: {} } });
     expect(getRegisteredPackages().map((p) => p.name)).toEqual(
       expect.arrayContaining(['alpha', 'beta']),
     );
@@ -1176,7 +1524,7 @@ describe('registry + findService', () => {
   });
 
   test('throws for an unknown package', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { alpha: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { alpha: {} } });
     expect(() => findService('nope')).toThrow(/nope/);
   });
 });
@@ -1198,7 +1546,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, '.env.development'), 'BACKEND_PORT=4321\n');
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: ({ envs }) => Number(envs.BACKEND_PORT) } },
       }).services,
@@ -1210,7 +1558,7 @@ describe('port callback', () => {
     process.env.STACKCTL_TEST_PORT = '5555';
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: ({ envs }) => Number(envs.STACKCTL_TEST_PORT) } },
       }).services,
@@ -1223,7 +1571,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, '.env.development'), 'STACKCTL_TEST_PORT=6666\n');
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: ({ envs }) => Number(envs.STACKCTL_TEST_PORT) } },
       }).services,
@@ -1236,7 +1584,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, '.env.development'), 'STACKCTL_TEST_PORT=6666\n');
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         env: { override: ['STACKCTL_TEST_PORT'] },
         services: { api: { port: ({ envs }) => Number(envs.STACKCTL_TEST_PORT) } },
@@ -1255,7 +1603,7 @@ describe('port callback', () => {
     const port = (decrypt: boolean) =>
       Object.values(
         defineConfig({
-          serviceRootDir: 'packages',
+          serviceDefaults: { rootDir: 'packages' },
           workspaceDir: ws,
           env: { decrypt },
           services: { api: { port: ({ envs }) => Number(envs.BACKEND_PORT) || 1 } },
@@ -1270,7 +1618,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, 'packages/api/.env.development'), 'BACKEND_PORT=7777\n');
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: ({ envs }) => Number(envs.BACKEND_PORT) } },
       }).services,
@@ -1285,7 +1633,7 @@ describe('port callback', () => {
       fs.writeFileSync(path.join(ws, '.env.development'), 'BACKEND_PORT=4321\n');
       const packages = Object.values(
         defineConfig({
-          serviceRootDir: 'packages',
+          serviceDefaults: { rootDir: 'packages' },
           workspaceDir: ws,
           services: { api: { port: ({ envs }) => Number(envs.BACKEND_PORT) } },
         }).services,
@@ -1300,7 +1648,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, '.env.development'), 'BACKEND_PORT=4321\n');
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: {
           api: {
@@ -1319,7 +1667,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, '.env.development'), 'PUBLIC_HOST=api.internal\n');
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: {
           api: { port: 3001, healthcheck: ({ envs }) => `http://${envs.PUBLIC_HOST}/health` },
@@ -1332,7 +1680,7 @@ describe('port callback', () => {
   test('treats an undefined return as no port', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: () => undefined } },
       }).services,
@@ -1344,7 +1692,7 @@ describe('port callback', () => {
     fs.writeFileSync(path.join(ws, '.env.development'), 'OTHER=1\n');
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: ({ envs }) => Number(envs.BACKEND_PORT) } },
       }),
@@ -1354,7 +1702,7 @@ describe('port callback', () => {
   test('says so when no env file was found at all', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: ({ envs }) => Number(envs.BACKEND_PORT) } },
       }),
@@ -1364,7 +1712,7 @@ describe('port callback', () => {
   test('still accepts a literal numeric port', () => {
     const packages = Object.values(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: ws,
         services: { api: { port: 3001, healthcheck: 'http://localhost:3001/health' } },
       }).services,
@@ -1377,7 +1725,11 @@ describe('port callback', () => {
 describe('getWorkspaceDir', () => {
   test('reports the root package paths resolved against, not the config file directory', () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-ws-')));
-    defineConfig({ serviceRootDir: 'packages', workspaceDir: dir, services: { svc: {} } });
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      workspaceDir: dir,
+      services: { svc: {} },
+    });
     try {
       // What decides whether a port holder belongs to this workspace — a config living in a
       // subdirectory can point `workspaceDir` somewhere else entirely.
@@ -1389,7 +1741,7 @@ describe('getWorkspaceDir', () => {
   });
 
   test('defaults to the process cwd', () => {
-    defineConfig({ serviceRootDir: 'packages', services: { svc: {} } });
+    defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { svc: {} } });
     expect(getWorkspaceDir()).toBe(path.resolve(process.cwd()));
   });
 });
@@ -1405,7 +1757,7 @@ describe('reverseProxy.routes', () => {
   /** A config of `routes` over `web`, `api` and `docs` (each with a port) and portless `lib`. */
   const withRoutes = (routes: unknown, more: Record<string, unknown> = {}) =>
     load({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes },
       services: { web: { port: 3000 }, api: { port: 3001 }, docs: { port: 3002 }, lib: {} },
       ...more,
@@ -1413,7 +1765,7 @@ describe('reverseProxy.routes', () => {
 
   test('resolves each subdomain as a list, keeps the order of entries and of paths, and defaults to none', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         ...at,
         routes: [
@@ -1435,7 +1787,7 @@ describe('reverseProxy.routes', () => {
     expect(Object.keys(cfg.reverseProxy!.routes[3]!.paths!)).toEqual(['/z/**', '/api/**', '/**']);
     expect(
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         reverseProxy: at,
         services: { web: { port: 3000 } },
       }).reverseProxy!.routes,
@@ -1477,7 +1829,7 @@ describe('reverseProxy.routes', () => {
       );
       expect(
         load({
-          serviceRootDir: 'packages',
+          serviceDefaults: { rootDir: 'packages' },
           reverseProxy: { ...at, routes: { api: 'api' } },
           services: {},
         }),
@@ -1579,7 +1931,7 @@ describe('reverseProxy.routes', () => {
     });
 
     test('an unknown key', () => {
-      const base = { serviceRootDir: 'packages', reverseProxy: at };
+      const base = { serviceDefaults: { rootDir: 'packages' }, reverseProxy: at };
       expect(
         load({ ...base, services: { api: { port: 3000, proxy: { subdomain: 'api' } } } }),
       ).toThrow(
@@ -1614,7 +1966,7 @@ describe('reverseProxy.routes', () => {
   test('rejects an application service and an infra service sharing a name, routed or not', () => {
     const shared = (reverseProxy?: unknown) =>
       load({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         ...(reverseProxy === undefined ? {} : { reverseProxy }),
         services: { mail: { port: 3000 } },
         infra: { 'docker-compose': { services: { mail: { port: 8025 } } } },
@@ -1627,7 +1979,7 @@ describe('reverseProxy.routes', () => {
   describe('an infra service as a target', () => {
     const withMail = (mail: Record<string, unknown>, routes: unknown) =>
       load({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         reverseProxy: { ...at, routes },
         services: { web: { port: 3000 } },
         infra: { 'docker-compose': { services: { mail } } },
@@ -1705,7 +2057,7 @@ describe('reverseProxy.routes', () => {
     test("a service reached only through '*' or `paths` has none: no PUBLIC_ORIGIN, and no route", () => {
       const seen: unknown[] = [];
       const cfg = defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         reverseProxy: {
           ...at,
           routes: [
@@ -1751,7 +2103,7 @@ describe('reverseProxy.routes', () => {
         );
       }
       const cfg = defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         reverseProxy: { ...at, routes: [{ subdomain: '*', paths: { '/docs/**': 'docs' } }] },
         services: {
           docs: {
@@ -1767,7 +2119,10 @@ describe('reverseProxy.routes', () => {
     });
 
     test('without a reverseProxy, every service keeps http://localhost:<port>', () => {
-      const cfg = defineConfig({ serviceRootDir: 'packages', services: { web: { port: 3000 } } });
+      const cfg = defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: { web: { port: 3000 } },
+      });
       expect(cfg.services.web.publicOrigin).toBe('http://localhost:3000');
     });
   });
@@ -1775,12 +2130,12 @@ describe('reverseProxy.routes', () => {
   test('hands a callback the route, or null', () => {
     const seen: unknown[] = [];
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: at,
       services: { core: { port: 3001, urls: [({ service }) => (seen.push(service), '')] } },
     });
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: [{ subdomain: ['api', 'api-legacy'], service: 'api' }] },
       services: {
         api: {
@@ -1803,7 +2158,7 @@ describe('reverseProxy.routes', () => {
   test('hands a `port` callback the service it is for, and nothing resolved yet', () => {
     const seen: unknown[] = [];
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { port: ({ service }) => (seen.push(service), 3000) } },
     });
     expect(seen).toEqual([{ name: 'api', kind: 'service' }]);
@@ -1812,7 +2167,7 @@ describe('reverseProxy.routes', () => {
   test('offers no service to workspace-wide urls', () => {
     const seen: unknown[] = [];
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: at,
       urls: [
         // @ts-expect-error workspace-wide links belong to no service
@@ -1845,7 +2200,7 @@ describe('reverseProxy', () => {
     services: RootedOpts['services'] = { web: { port: 3000 } },
   ) =>
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { routes: [{ subdomain: 'web', service: 'web' }], ...proxy },
       services,
     });
@@ -1854,7 +2209,8 @@ describe('reverseProxy', () => {
 
   test('is absent from the resolved config when the block is omitted', () => {
     expect(
-      defineConfig({ serviceRootDir: 'packages', services: { web: {} } }).reverseProxy,
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {} } })
+        .reverseProxy,
     ).toBeUndefined();
   });
 
@@ -1875,7 +2231,7 @@ describe('reverseProxy', () => {
 
   test('resolves port and publicAddress callbacks over the workspace context', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: {
         port: ({ envs }) => Number(envs.STACKCTL_SPEC_PROXY_PORT ?? '4100'),
@@ -1989,7 +2345,7 @@ describe('reverseProxy', () => {
 
     test('accepts an array from the callback', () => {
       const cfg = defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         tokens: { tld: 'test' },
         reverseProxy: {
           port: 4000,
@@ -2069,7 +2425,7 @@ describe('reverseProxy', () => {
 
   test('adds no footer link of its own: urls hold only what the config lists', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         ...at('example.test'),
         routes: [
@@ -2094,7 +2450,7 @@ describe('reverseProxy', () => {
 
   test('bases path urls on the public origin, its port included', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at('example.test'), routes: [{ subdomain: 'web', service: 'web' }] },
       services: { web: { port: 3000, urls: ['/'] } },
     });
@@ -2104,7 +2460,7 @@ describe('reverseProxy', () => {
 
   test("exposes every service's public origin: the public address when routed, else its own port", () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         ...at('example.test'),
         routes: [{ subdomain: ['web', 'www'], service: 'web' }],
@@ -2118,13 +2474,16 @@ describe('reverseProxy', () => {
     expect(cfg.services.web.publicOrigin).toBe('http://web.example.test:4000');
     expect(cfg.services.worker.publicOrigin).toBe('http://localhost:3002');
     expect(cfg.services.lib.publicOrigin).toBeUndefined();
-    const noProxy = defineConfig({ serviceRootDir: 'packages', services: { web: { port: 3000 } } });
+    const noProxy = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      services: { web: { port: 3000 } },
+    });
     expect(noProxy.services.web.publicOrigin).toBe('http://localhost:3000');
   });
 
   test('gives a service reached at an alias domain the canonical domain as its public origin', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at(['example.test', 'example.localhost']), routes: [{ subdomain: 'www', service: 'landing' }] }, // oxfmt-ignore
       services: { landing: { port: 3000, urls: ['', '/pricing'] } },
     });
@@ -2151,7 +2510,7 @@ describe('reverseProxy', () => {
       fs.mkdirSync(path.join(dir, 'packages/api'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'packages/api/.env'), 'PUBLIC_ORIGIN=https://api.override\n');
       const cfg = defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         workspaceDir: dir,
         reverseProxy: {
           port: 4000,
@@ -2180,7 +2539,7 @@ describe('reverseProxy', () => {
   test('a config still writing the top-level `publicOrigin` callback fails as an unknown key', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error `publicOrigin` is not a top-level option
         publicOrigin: () => 'https://web.example.test',
         services: { web: { port: 3000 } },
@@ -2193,7 +2552,7 @@ describe('reverseProxy', () => {
 describe('reverseProxy.publicAddress omitted', () => {
   test('is localhost, http, on the proxy port', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
@@ -2208,7 +2567,7 @@ describe('reverseProxy.publicAddress omitted', () => {
 
   test('is https when the proxy does TLS itself, still on the proxy port', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, tls: true, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
@@ -2223,21 +2582,21 @@ describe('reverseProxy.publicAddress omitted', () => {
 
   test("prints no port when the proxy's is the scheme's default", () => {
     const tls = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 443, tls: true, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
     expect(tls.reverseProxy!.publicAddress.port).toBeUndefined();
     expect(tls.services.web.publicOrigin).toBe('https://web.localhost');
     const plain = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 80, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
     expect(plain.services.web.publicOrigin).toBe('http://web.localhost');
     // 80 is no default for https, nor 443 for http.
     const tlsOn80 = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 80, tls: true, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
@@ -2249,7 +2608,7 @@ describe('reverseProxy.publicAddress omitted', () => {
 describe('reverseProxy.publicAddress given', () => {
   const routed = (publicAddress: NonNullable<RootedOpts['reverseProxy']>['publicAddress']) =>
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress,
@@ -2319,7 +2678,7 @@ describe('buildAddress', () => {
   const seen = (publicAddress?: NonNullable<RootedOpts['reverseProxy']>['publicAddress']) => {
     let made: BuildAddress | undefined;
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, ...(publicAddress && { publicAddress }), routes: [{ subdomain: '*', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000, urls: [({ buildAddress }) => ((made = buildAddress), 'https://x.test')] } }, // oxfmt-ignore
     });
@@ -2333,7 +2692,7 @@ describe('buildAddress', () => {
     // oxfmt-ignore
     let made: BuildAddress | undefined;
     defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       ...(opts.reverseProxy && { reverseProxy: opts.reverseProxy }),
       services: { web: { port: 3000, ...opts.web, urls: [({ buildAddress }) => ((made = buildAddress), 'https://x.test')] } }, // oxfmt-ignore
     } as RootedOpts);
@@ -2388,7 +2747,7 @@ describe('buildAddress', () => {
 
   test('urls may be a callback returning the list: one entry per line, paths based on the service', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, publicAddress: { domain: 'example.test', scheme: 'https' } },
       services: {
         web: {
@@ -2412,7 +2771,7 @@ describe('buildAddress', () => {
 
   test('an infra service with no origin, and the workspace-wide urls, start from the proxy', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, publicAddress: { domain: 'example.test', scheme: 'https' } },
       infra: {
         'docker-compose': {
@@ -2433,7 +2792,7 @@ describe('buildAddress', () => {
 
   test('without a reverseProxy, the workspace-wide urls start from http://localhost, with no port', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       urls: [({ buildAddress }) => buildAddress(), ({ buildAddress }) => buildAddress({ subdomain: 'status', port: 8080 })], // oxfmt-ignore
       infra: { 'docker-compose': { services: { mail: { port: 8025, urls: [({ buildAddress }) => buildAddress({ path: '/inbox' })] } } } }, // oxfmt-ignore
       services: { web: { port: 3000 } },
@@ -2445,7 +2804,7 @@ describe('buildAddress', () => {
   test('a urls callback that returns something other than a list of links fails at load', () => {
     const load = (urls: unknown) => () =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { web: { port: 3000, urls: urls as () => string[] } },
       });
     expect(load(() => 'https://a.test')).toThrow(/web urls: callback returned "https:\/\/a.test", not a list of links/);
@@ -2455,7 +2814,7 @@ describe('buildAddress', () => {
 
   test('is handed to a healthcheck callback, and builds what it is asked for', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: proxy(),
       services: {
         web: { port: 3000, healthcheck: ({ buildAddress }) => buildAddress({ subdomain: null, path: '/up' }) }, // oxfmt-ignore
@@ -2468,7 +2827,7 @@ describe('buildAddress', () => {
     const got: unknown[] = [];
     for (const withProxy of [true, false]) {
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         ...(withProxy && { reverseProxy: { port: 4000 } }),
         urls: [(ctx) => (got.push(ctx), 'https://x.test')],
         infra: { 'docker-compose': { services: { mail: { port: 8025, urls: [(ctx) => (got.push(ctx), 'https://x.test')] } } } }, // oxfmt-ignore
@@ -2511,14 +2870,18 @@ describe('buildAddress', () => {
 
   test('an infra or workspace-wide one names its owner in an error', () => {
     const load = (opts: Partial<RootedOpts>) => () =>
-      defineConfig({ serviceRootDir: 'packages', services: {}, ...opts } as RootedOpts);
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: {},
+        ...opts,
+      } as RootedOpts);
     expect(load({ urls: [({ buildAddress }) => buildAddress({ subdomain: 'A' })] })).toThrow('urls buildAddress.subdomain "A" is not lowercase hostname labels'); // oxfmt-ignore
     expect(load({ infra: { 'docker-compose': { services: { mail: { port: 8025, urls: [({ buildAddress }) => buildAddress({ port: -1 })] } } } } })).toThrow('infra.docker-compose.services.mail buildAddress.port: Invalid value: Expected >=1 but received -1'); // oxfmt-ignore
   });
 
   test('stays off the resolved config, which show-config prints and the control API serves', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000 },
       services: { web: { port: 3000 } },
     });
@@ -2536,13 +2899,13 @@ describe('publicOrigin', () => {
       { subdomain: '*', service: 'web' },
     ] satisfies ReverseProxyRoute<'web' | 'docs'>[];
     const plain = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: routes },
       services: { web: { port: 3000 }, docs: { port: 3002 } },
     });
     const seen: unknown[] = [];
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: routes },
       services: {
         web: {
@@ -2567,7 +2930,7 @@ describe('publicOrigin', () => {
 
   test("replaces a routed service's subdomain, not its route", () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: [{ subdomain: ['web', 'www'], service: 'web' }] },
       services: {
         web: { port: 3000, publicOrigin: { subdomain: 'app' }, urls: [({ service }) => `https://${service.route!.host}`] }, // oxfmt-ignore
@@ -2588,7 +2951,7 @@ describe('publicOrigin', () => {
     [{}, 'https://web.example.test'],
   ] as const)('%j replaces that part alone: %s', (publicOrigin, origin) => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: [{ subdomain: 'web', service: 'web' }] },
       services: { web: { port: 3000, publicOrigin } },
     });
@@ -2597,7 +2960,7 @@ describe('publicOrigin', () => {
 
   test("a service in no route builds on the proxy's address, not on its own port", () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: [] },
       services: { web: { port: 3000, publicOrigin: { port: 3000 } } },
     });
@@ -2607,7 +2970,7 @@ describe('publicOrigin', () => {
   test("a callback gets the service's own envs and tokens", () => {
     const seen: unknown[] = [];
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: { ...at, routes: [{ subdomain: '*', service: 'web' }] },
       services: {
@@ -2629,7 +2992,7 @@ describe('publicOrigin', () => {
 
   test('without a reverseProxy, replaces parts of http://localhost:<port>', () => {
     const origin = (publicOrigin: NonNullable<RootedOpts['services']>[string]['publicOrigin'], port: { port?: number } = { port: 3000 }) => // oxfmt-ignore
-      defineConfig({ serviceRootDir: 'packages', services: { web: { ...port, publicOrigin, urls: ['/x'] } } }).services.web; // oxfmt-ignore
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: { ...port, publicOrigin, urls: ['/x'] } } }).services.web; // oxfmt-ignore
     expect(origin({ subdomain: 'app' }).publicOrigin).toBe('http://app.localhost:3000');
     expect(origin({ port: 8080 }).publicOrigin).toBe('http://localhost:8080');
     expect(origin({ scheme: 'https', domain: 'example.test', port: 443 }).publicOrigin).toBe('https://example.test'); // oxfmt-ignore
@@ -2641,7 +3004,7 @@ describe('publicOrigin', () => {
   test('an infra service with no route gets an origin, its urls paths based on it; a disabled one runs no callback', () => {
     let called = false;
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { ...at, routes: [] },
       infra: {
         'docker-compose': {
@@ -2666,7 +3029,7 @@ describe('publicOrigin', () => {
   test('rejects a literal with an unknown key, by its path', () => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         // @ts-expect-error `https` is no field: the scheme is `scheme`
         services: { web: { port: 3000, publicOrigin: { https: true } } },
       }),
@@ -2687,7 +3050,7 @@ describe('publicOrigin', () => {
   ])('rejects %j, naming the service and the field', (publicOrigin, message) => {
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { web: { port: 3000, publicOrigin } },
       }),
     ).toThrow(message);
@@ -2696,7 +3059,7 @@ describe('publicOrigin', () => {
   test("checks a callback's result the same way, and names the infra service", () => {
     const web = (result: unknown) => () =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         services: { web: { port: 3000, publicOrigin: () => result as PublicOriginInput } },
       });
     expect(web({ scheme: 'ftp' })).toThrow('invalid stackctl config:\n  - services.web.publicOrigin.scheme: Invalid type: Expected ("https" | "http") but received "ftp"\n  (returned by its callback)'); // oxfmt-ignore
@@ -2707,7 +3070,7 @@ describe('publicOrigin', () => {
     expect(web({ subdomain: 'App' })).toThrow('services.web.publicOrigin.subdomain "App" is not lowercase hostname labels\n  (returned by its callback)'); // oxfmt-ignore
     expect(() =>
       defineConfig({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         infra: { 'docker-compose': { services: { mail: { port: 8025, publicOrigin: { subdomain: 'Mail' } } } } }, // oxfmt-ignore
         services: {},
       }),
@@ -2719,7 +3082,7 @@ describe('publicOrigin', () => {
 describe('reverseProxy.tls', () => {
   test('makes the default origin https, on the proxy port', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         tls: true,
@@ -2744,7 +3107,7 @@ describe('reverseProxy.tls', () => {
 
   test('leaves a given publicAddress alone: its scheme is what browsers use', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, tls: true, publicAddress: { domain: 'example.test', scheme: 'http' }, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
     });
@@ -2791,7 +3154,7 @@ describe('reverseProxy.tls', () => {
 
   function withTls(tls: ReverseProxyInput<{ dir: string }>['tls']) {
     return defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { dir: 'certs' },
       reverseProxy: { port: 4000, tls, routes: [{ subdomain: 'web', service: 'web' }] }, // oxfmt-ignore
       services: { web: { port: 3000 } },
@@ -2804,7 +3167,7 @@ describe('reverseProxy.tls', () => {
 describe('path urls', () => {
   test('resolve against http://localhost:<port> without a proxy', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { port: 3001, urls: ['/todos', { label: 'health', url: '/health' }] } },
     });
     expect(cfg.services.api.urls).toEqual([
@@ -2815,7 +3178,7 @@ describe('path urls', () => {
 
   test('resolve against the public origin under the proxy, and only that', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'myproject.example.test', scheme: 'http', port: 4000 },
@@ -2839,7 +3202,7 @@ describe('path urls', () => {
 
   test('fall back to localhost for a package the proxy does not route', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000 },
       services: { worker: { port: 3002, urls: ['/metrics'] } },
     });
@@ -2848,7 +3211,7 @@ describe('path urls', () => {
 
   test('a callback may return a path too', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { port: 3001, urls: [({ tokens }) => `/${tokens.section ?? 'todos'}`] } },
     });
     expect(cfg.services.api.urls).toEqual(['http://localhost:3001/todos']);
@@ -2856,7 +3219,7 @@ describe('path urls', () => {
 
   test('leave absolute urls alone', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, routes: [{ subdomain: 'api', service: 'api' }] },
       services: {
         api: { port: 3001, urls: ['https://status.example.test'] },
@@ -2867,13 +3230,20 @@ describe('path urls', () => {
 
   test('reject a path on a package with no port to base it on, naming both', () => {
     expect(() =>
-      defineConfig({ serviceRootDir: 'packages', services: { docs: { urls: ['/index.html'] } } }),
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: { docs: { urls: ['/index.html'] } },
+      }),
     ).toThrow(/docs urls: "\/index\.html" is a path, but this service declares no `port`/);
   });
 
   test('reject a path in the workspace-wide urls', () => {
     expect(() =>
-      defineConfig({ serviceRootDir: 'packages', urls: ['/status'], services: { api: {} } }),
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        urls: ['/status'],
+        services: { api: {} },
+      }),
     ).toThrow(/top-level url: "\/status" is a path, but workspace-wide urls belong to no service/);
   });
 });
@@ -2884,7 +3254,7 @@ describe('path urls', () => {
 describe('path healthchecks', () => {
   test('resolve against http://localhost:<port>, bare and in the object form', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { port: 3001, healthcheck: '/health' },
         web: { port: 3000, healthcheck: { url: '/', timeout: 5000 } },
@@ -2896,7 +3266,7 @@ describe('path healthchecks', () => {
 
   test('ignore the public origin even for a package the proxy routes', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'myproject.example.test', scheme: 'http', port: 4000 },
@@ -2912,7 +3282,7 @@ describe('path healthchecks', () => {
 
   test('a callback may return a path too', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { port: 3001, healthcheck: () => '/ready' } },
     });
     expect(cfg.services.api.healthcheck?.url).toBe('http://localhost:3001/ready');
@@ -2920,7 +3290,10 @@ describe('path healthchecks', () => {
 
   test('reject a path on a package with no port, naming both', () => {
     expect(() =>
-      defineConfig({ serviceRootDir: 'packages', services: { docs: { healthcheck: '/' } } }),
+      defineConfig({
+        serviceDefaults: { rootDir: 'packages' },
+        services: { docs: { healthcheck: '/' } },
+      }),
     ).toThrow(/docs healthcheck: "\/" is a path, but this service declares no `port`/);
   });
 });
@@ -2929,7 +3302,7 @@ describe('path healthchecks', () => {
 describe('paths without a leading slash', () => {
   test('urls: `todos` is `/todos`', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'myproject.example.test', scheme: 'http', port: 4000 },
@@ -2952,7 +3325,7 @@ describe('paths without a leading slash', () => {
 
   test("'' is the origin itself, with no trailing slash", () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'myproject.example.test', scheme: 'http', port: 4000 },
@@ -2970,7 +3343,7 @@ describe('paths without a leading slash', () => {
 
   test('healthcheck: `health` is `/health`', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { port: 3001, healthcheck: 'health' } },
     });
     expect(cfg.services.api.healthcheck?.url).toBe('http://localhost:3001/health');
@@ -2978,7 +3351,7 @@ describe('paths without a leading slash', () => {
 
   test('anything with a scheme is left alone', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { port: 3001, healthcheck: 'HTTP://127.0.0.1:3001/health', urls: ['ws://localhost:3001/socket'] }, // oxfmt-ignore
       },
@@ -2992,7 +3365,7 @@ describe('paths without a leading slash', () => {
 describe('paths with a trailing slash', () => {
   test('urls: `/todos/` is `/todos`, with or without the proxy', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'myproject.example.test', scheme: 'http', port: 4000 },
@@ -3018,7 +3391,7 @@ describe('paths with a trailing slash', () => {
 
   test("urls: `/` is `''`, the origin itself", () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: { domain: 'myproject.example.test', scheme: 'http', port: 4000 },
@@ -3035,7 +3408,7 @@ describe('paths with a trailing slash', () => {
 
   test('healthcheck: `/health/` is `/health`, and `/` the origin', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { port: 3001, healthcheck: '/health/' },
         web: { port: 3000, healthcheck: '/' },
@@ -3049,7 +3422,7 @@ describe('paths with a trailing slash', () => {
 
   test('only the path loses its slash, never a query or fragment', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { port: 3001, urls: ['/a/b/?c=1', '/login?next=/', '/docs/#intro/', '/?tab=/'] },
       },
@@ -3064,7 +3437,7 @@ describe('paths with a trailing slash', () => {
 
   test('an absolute url keeps its trailing slash', () => {
     const cfg = defineConfig({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: {
         api: { port: 3001, healthcheck: 'http://127.0.0.1:3001/health/', urls: ['https://status.example.test/'] }, // oxfmt-ignore
       },
@@ -3084,14 +3457,14 @@ describe('infra', () => {
   const withInfra = (infra: unknown) =>
     defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       infra: infra as RootedOpts['infra'],
       services: { web: {} },
     }) as unknown as Config<string>;
 
   test('is absent from the resolved config when the block is omitted', () => {
     expect(
-      defineConfig({ serviceRootDir: 'packages', services: { web: {} } }).infra,
+      defineConfig({ serviceDefaults: { rootDir: 'packages' }, services: { web: {} } }).infra,
     ).toBeUndefined();
   });
 
@@ -3146,7 +3519,7 @@ describe('infra', () => {
 
   test('rejects a session callback that is not a function, or one it has no slot for', () => {
     const config = (session: unknown) => () =>
-      defineConfig({ workspaceDir: ws, serviceRootDir: 'packages', services: { web: {} }, session } as never); // oxfmt-ignore
+      defineConfig({ workspaceDir: ws, serviceDefaults: { rootDir: 'packages' }, services: { web: {} }, session } as never); // oxfmt-ignore
     expect(config({ lifecycle: { beforeStart: 'tidy' } })).toThrow(
       'session.lifecycle.beforeStart: Invalid type: Expected Function but received "tidy"',
     );
@@ -3204,7 +3577,7 @@ describe('infra', () => {
     const seen: unknown[] = [];
     const cfg = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { region: 'eu' },
       infra: {
         'docker-compose': {
@@ -3268,7 +3641,7 @@ describe('infra service port and route', () => {
   ) => {
     const base = {
       workspaceDir: ws,
-      serviceRootDir: 'packages' as const,
+      serviceDefaults: { rootDir: 'packages' },
       infra: { 'docker-compose': { services } },
     };
     return opts.noProxy
@@ -3291,7 +3664,7 @@ describe('infra service port and route', () => {
     const seen: unknown[] = [];
     const cfg = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
       reverseProxy: {
         port: 4000,
@@ -3525,7 +3898,9 @@ describe('infra service port and route', () => {
 
   test('rejects two application services on one port, naming both', () => {
     const services = { api: { port: 3000 }, web: { port: () => 3000 } };
-    expect(() => defineConfig({ workspaceDir: ws, serviceRootDir: 'packages', services })).toThrow(
+    expect(() =>
+      defineConfig({ workspaceDir: ws, serviceDefaults: { rootDir: 'packages' }, services }),
+    ).toThrow(
       /the service web has port 3000, which is also the service api's — two things cannot listen on one port/,
     );
   });
@@ -3551,7 +3926,7 @@ describe('env vars', () => {
     delete process.env.STACKCTL_TEST_AMBIENT;
   });
 
-  const base = () => ({ serviceRootDir: 'packages' as const, workspaceDir: ws });
+  const base = () => ({ serviceDefaults: { rootDir: 'packages' }, workspaceDir: ws });
 
   test('stores a literal env.vars record on the resolved config', () => {
     const cfg = defineConfig({
@@ -3862,7 +4237,7 @@ describe('env.additionalFiles', () => {
     delete process.env.STACKCTL_PROFILE;
   });
 
-  const base = () => ({ serviceRootDir: 'packages' as const, workspaceDir: ws });
+  const base = () => ({ serviceDefaults: { rootDir: 'packages' }, workspaceDir: ws });
   const write = (rel: string, text: string) => fs.writeFileSync(path.join(ws, rel), text);
 
   test("places the files among stackctl's own on the resolved config", () => {
@@ -4099,7 +4474,7 @@ describe('services.<name>.env', () => {
     delete process.env.STACKCTL_SPEC_SVC_SHELL;
   });
   const write = (rel: string, text: string) => fs.writeFileSync(path.join(ws, rel), text);
-  const base = () => ({ serviceRootDir: 'packages' as const, workspaceDir: ws });
+  const base = () => ({ serviceDefaults: { rootDir: 'packages' }, workspaceDir: ws });
   /** What each service's `port` callback saw, by service. */
   const seenBy = (names: string[]) => {
     const seen: Record<string, Record<string, string | undefined>> = {};
@@ -4487,7 +4862,7 @@ describe('tags', () => {
 
   test('tags resolve to an array: as written, without duplicates, [] when omitted', () => {
     const cfg = load({
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { api: { tags: ['backend', 'data', 'backend'] }, web: {} },
       infra: {
         'docker-compose': {
@@ -4503,12 +4878,12 @@ describe('tags', () => {
   });
 
   test('an empty tag is refused', () => {
-    expect(load({ serviceRootDir: 'packages', services: { api: { tags: [''] } } })).toThrow(
-      /services\.api\.tags/,
-    );
+    expect(
+      load({ serviceDefaults: { rootDir: 'packages' }, services: { api: { tags: [''] } } }),
+    ).toThrow(/services\.api\.tags/);
     expect(
       load({
-        serviceRootDir: 'packages',
+        serviceDefaults: { rootDir: 'packages' },
         infra: { 'docker-compose': { services: { db: { tags: [''] } } } },
       }),
     ).toThrow(/infra\.docker-compose\.services\.db\.tags/);
@@ -4526,7 +4901,7 @@ describe('the resolved config', () => {
     const beforeStart = async () => {};
     const config = defineConfig({
       workspaceDir: ws,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       services: { web: {} },
       session: { lifecycle: { beforeStart } },
     });

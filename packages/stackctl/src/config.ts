@@ -3,6 +3,8 @@ import { inspect } from 'node:util';
 import * as v from 'valibot';
 import {
   type InfraServiceSchema,
+  type CommandInputSchema,
+  type ServiceDefaultsSchema,
   type ServiceConfigSchema,
   BuildAddressOptionsSchema,
   DefineConfigSchema,
@@ -41,7 +43,7 @@ import {
   type ResolvedInfra,
   type ResolvedInfraService,
 } from './infra/types';
-import type { ServiceCallbacks } from './lifecycle/service-types';
+import type { CommandCallback, ServiceCallbacks } from './lifecycle/service-types';
 import type { InfraServiceName, ServiceName } from './register';
 import type { SessionCallbacks } from './session-lifecycle';
 import { recordedConfigDir } from './workspace-root';
@@ -64,15 +66,27 @@ export function normalizeUrlEntry(entry: UrlEntry): UrlLine {
 }
 
 /**
- * A resolved `command`: which script to run and how it behaves on file changes, or `null` for a
- * service with no dev process (stackctl never starts it).
+ * A resolved `command`: the script to run, or the callback that runs the service, and how it
+ * behaves on file changes; `null` for a service with no dev process (stackctl never starts it).
  */
-export type Command = {
-  /** The script or target stackctl runs as the service's dev process. */
-  name: string;
-  /** The script watches files and reloads itself. */
-  watches: boolean;
-} | null;
+export type Command =
+  | {
+      /** A script of the service's `package.json`, or a target of its `Makefile`. */
+      kind: 'script';
+      /** The script or target stackctl runs as the service's dev process. */
+      name: string;
+      /** The script watches files and reloads itself. */
+      watches: boolean;
+    }
+  | {
+      /** A callback in the config runs the service. */
+      kind: 'callback';
+      /** The config's callback, as written. */
+      run: CommandCallback;
+      /** What the callback runs watches files and reloads itself. */
+      watches: boolean;
+    }
+  | null;
 
 /**
  * What every config callback receives. stackctl does no string interpolation — a value that
@@ -455,15 +469,90 @@ export type UrlsInput<C = ServiceContext> = UrlEntryInput<C>[] | ((ctx: C) => Ur
 
 /** `command` options. */
 export type CommandOptions = {
-  /** The script watches files and reloads itself (default `true`). */
+  /**
+   * What the command runs watches files and reloads itself (default `true`). It changes nothing
+   * about how the service runs: it says whether an edit to its code needs a restart.
+   */
   watches?: boolean;
 };
 
 /**
- * The dev process to run and how it behaves: a script/target name, or
- * `[name, { watches }]`.
+ * How a service runs: a script/target name, or a callback that runs it
+ * ({@link CommandCallback}), alone or as `[it, { watches }]`.
  */
-export type CommandInput = string | [string, CommandOptions];
+export type CommandInput<T = TokenRecord> =
+  | string
+  | CommandCallback<T>
+  | [string | CommandCallback<T>, CommandOptions];
+
+/**
+ * A service as the `rootDir` and `dir` callbacks of `serviceDefaults` see it: what the config
+ * wrote for it. Its directory isn't known yet, so neither is anything its `.env` files can
+ * decide, its `port` included.
+ */
+export type ServiceAsWritten = {
+  /** The service's name: its key in `services`. */
+  name: string;
+  /** Its tags, without duplicates; `[]` when it has none. */
+  tags: string[];
+  /** The config's top-level `tokens`, with the service's own merged over them. */
+  tokens: TokenRecord;
+};
+
+/** What a `serviceDefaults.rootDir` callback is called with, once for each service without its own. */
+export type ServiceRootDirContext = {
+  /** The service: its name, tags and tokens. */
+  service: ServiceAsWritten;
+};
+
+/** `serviceDefaults.rootDir` as a callback: the directory a service lives under. */
+export type ServiceRootDirResolver = (ctx: ServiceRootDirContext) => string;
+
+/** What `serviceDefaults.dir` is called with, once for each service that sets no `dir`. */
+export type ServiceDirContext = {
+  /** The service's own `rootDir`, else `serviceDefaults.rootDir`'s; `undefined` with neither. */
+  rootDir: string | undefined;
+  /** The service's name: its key in `services`. */
+  serviceName: string;
+  /** The service: its name, tags and tokens. */
+  service: ServiceAsWritten;
+};
+
+/** `serviceDefaults.dir`: a service's directory, under its `rootDir`. */
+export type ServiceDirResolver = (ctx: ServiceDirContext) => string;
+
+/**
+ * What every service takes when it doesn't set the field itself: the config's `serviceDefaults`.
+ * `Top` is the config's own `tokens`.
+ */
+export type ServiceDefaultsInput<Top = TokenRecord> = {
+  /**
+   * The directory the services live under, relative to `workspaceDir` or absolute: `'apps'`
+   * puts a service at `apps/<its name>`. Or a callback over the service, for a root that depends
+   * on it: `({ service }) => (service.tags.includes('backend') ? 'backend' : 'frontend')`. A
+   * service's own `rootDir` wins. With it, or `dir`, set here, a service needs neither.
+   */
+  rootDir?: string | ServiceRootDirResolver;
+  /**
+   * A service's directory under its `rootDir`, where that isn't its name:
+   * `({ service }) => \`svc-${service.name}\``. It also gets the `rootDir` that applies to the
+   * service (its own, else the one here). A service's own `dir` wins.
+   */
+  dir?: ServiceDirResolver;
+  /**
+   * How a service runs when it sets no `command`: a script/target name, or a callback that runs
+   * it, alone or as `[it, { watches }]`. A callback gets the service it runs as `service`, and the
+   * config's top-level `tokens`. A service's own `command` wins, `null` included.
+   */
+  command?: CommandInput<Top>;
+  /**
+   * Hooks every service runs around its dev process, as a service's own `lifecycle` does. Each
+   * gets the service it runs for as `service`, that service's environment, and the config's
+   * top-level `tokens`. Where a service sets the same hook, both run: this one first, then the
+   * service's own, which doesn't run when this one fails. See {@link ServiceCallbacks}.
+   */
+  lifecycle?: ServiceCallbacks<Top> | undefined;
+};
 
 /**
  * One `deps` entry: a service's name, or `{ service, wait }` to also hold this one until
@@ -528,15 +617,21 @@ export type ServiceConfigInput<
   Own = unknown,
   Top = object,
   N extends string = string,
-  RootDir extends string | undefined = undefined,
+  DK extends keyof ServiceDefaultsInput = never,
 > = DepsInput<N, ServiceTokens<Top, Own>> &
-  DirField<RootDir> & {
+  DirField<DK> & {
     /**
-     * Directory holding the service: relative to `workspaceDir`, or absolute, inside the
-     * workspace either way. Inferred as `<serviceRootDir>/<key>` when the config sets
-     * `serviceRootDir`; required otherwise. Set it to override the inferred one.
+     * Directory holding the service: relative to its `rootDir` (its own, else the config's
+     * `serviceDefaults.rootDir`, else `workspaceDir`), or absolute, inside the workspace either
+     * way. Without it, the service lives at `<rootDir>/<key>`, or where the config's
+     * `serviceDefaults.dir` puts it: required when neither applies.
      */
     dir?: string;
+    /**
+     * The directory this service lives under, at `<rootDir>/<key>`, over the config's
+     * `serviceDefaults.rootDir`. Its `dir` is relative to it.
+     */
+    rootDir?: string;
     /** Show in the interactive picker (default `true`). */
     selectable?: boolean | undefined;
     /**
@@ -713,15 +808,17 @@ export type ServiceConfigInput<
      */
     publicOrigin?: PublicOriginInput | ((ctx: ConfigContext<ServiceTokens<Top, Own>>) => PublicOriginInput); // oxfmt-ignore
     /**
-     * The dev process to run and how it behaves. A script/target name, or
-     * `[name, { watches }]`. Default `['dev', { watches: true }]`.
-     * Pass `null` for a service with no dev process — stackctl never starts it and it's hidden
+     * How the service runs. A script of its `package.json` or target of its `Makefile`, by name,
+     * or a callback that runs it: `async ({ exec, run, profile }) => { … }`, the service running
+     * for as long as the callback does ({@link CommandCallback}). Either alone, or as
+     * `[it, { watches }]`. Without it, the config's `serviceDefaults.command`, else `'dev'`.
+     * Pass `null` for a service with no dev process: stackctl never starts it and it's hidden
      * from the interactive picker.
      *
-     * - `watches` — the script watches files and reloads itself. Drives what to do after editing
-     *   this service's code: `watches`→nothing, else restart.
+     * - `watches` (default `true`): what it runs watches files and reloads itself. It says what
+     *   to do after editing this service's code: `watches`→nothing, else restart.
      */
-    command?: CommandInput | null;
+    command?: CommandInput<ServiceTokens<Top, Own>> | null;
     /**
      * Async functions the dev session runs around this service's dev process: `beforeStart`
      * before every start of it (the session's start, a start, a restart, a restart because a
@@ -749,7 +846,7 @@ export type ServiceInput<N extends string = string, T = TokenRecord> = ServiceCo
   unknown,
   T,
   N,
-  string
+  'rootDir'
 >;
 
 /** A `reverseProxy.routes` entry that sends every request on its hosts to one service. */
@@ -1055,14 +1152,16 @@ function addressBuilder(
 }
 
 /**
- * Makes a service's `dir` required when the config sets no `serviceRootDir`, and adds
- * nothing when it does (the directory is then inferred as `<serviceRootDir>/<key>`). `RootDir` is
- * the type of the config's `serviceRootDir` — `undefined` when it isn't set. The field and its
- * docs are declared in {@link ServiceConfigInput}: a field declared only inside a conditional
- * type shows no docs on hover.
+ * Makes a service say where it lives, by `dir` or by `rootDir`, when the config's
+ * `serviceDefaults` sets neither, and adds nothing when it does. `DK` is the keys
+ * `serviceDefaults` was written with — none when it isn't set. The fields and their docs are
+ * declared in {@link ServiceConfigInput}: a field declared only inside a conditional type shows
+ * no docs on hover.
  */
-type DirField<RootDir extends string | undefined> = undefined extends RootDir
-  ? { dir: string }
+type DirField<DK extends keyof ServiceDefaultsInput> = [Extract<DK, 'dir' | 'rootDir'>] extends [
+  never,
+]
+  ? { dir: string } | { rootDir: string }
   : unknown;
 
 /**
@@ -1074,7 +1173,8 @@ export type DefineConfigOptions<
   Top extends TokenRecord,
   P extends Record<string, unknown>,
   K extends string = Extract<keyof P, string>,
-  RootDir extends string | undefined = undefined,
+  // The keys `serviceDefaults` was written with.
+  DK extends keyof ServiceDefaultsInput = never,
   // The infra services' names, which `reverseProxy.routes` may name beside the services'.
   I extends string = string,
 > = {
@@ -1124,11 +1224,13 @@ export type DefineConfigOptions<
    */
   session?: { lifecycle?: SessionCallbacks<Top> | undefined } | undefined;
   /**
-   * The directory the services live under, relative to `workspaceDir` — `'apps'`, say. With
-   * it set, a service's directory is inferred as `<serviceRootDir>/<key>` and its `dir`
-   * becomes optional (an override); without it, every service must set `dir`.
+   * What every service takes when it doesn't set the field itself: where it lives (`rootDir`,
+   * `dir`) and how it runs (`command`). See {@link ServiceDefaultsInput}.
    */
-  serviceRootDir?: RootDir;
+  // The second member infers the keys written, as `services`' does: a `dir` callback is
+  // context-sensitive, so its key can't be read off the object's own type. Its keys are optional,
+  // so an object typed `ServiceDefaultsInput` and built elsewhere is accepted too.
+  serviceDefaults?: ServiceDefaultsInput<Top> & { [Q in DK]?: unknown };
   /**
    * Run stackctl's own dev reverse proxy: a loopback listener routing each request under
    * `publicAddress.domain` to a service or an infra service, by its host and then its path, as
@@ -1139,7 +1241,7 @@ export type DefineConfigOptions<
   /**
    * Your application services, **keyed by service name**. The key is the service's name —
    * what `-s` takes, what `deps` reference, and what `dir` defaults from
-   * (`<serviceRootDir>/<key>`). Optional: a config with none still sets the environment of
+   * (`<rootDir>/<key>`). Optional: a config with none still sets the environment of
    * `stackctl exec` and `run`, and its infra.
    */
   // `& Record<K, unknown>` is a second, **key-only** inference channel, and it is what keeps the
@@ -1149,7 +1251,7 @@ export type DefineConfigOptions<
   // service declares nothing but callbacks inferred no keys at all and `K` widened to `string`
   // (dropping the `deps` checks). `Record<K, unknown>` has `unknown` values, so it
   // needs no contextual typing and infers the keys regardless — without competing with `P`.
-  services?: { [Q in keyof P]: ServiceConfigInput<P[Q], Top, K, RootDir> } & Record<K, unknown>;
+  services?: { [Q in keyof P]: ServiceConfigInput<P[Q], Top, K, DK> } & Record<K, unknown>;
   /**
    * Values of your own, handed to every callback as `tokens` (merged under each service's own
    * `tokens`) and typed from what you declare here.
@@ -1209,7 +1311,7 @@ export type ResolvedServiceConfig<N extends string, T = TokenRecord> = {
    * service's tokens: `config.services.api.tokens.region`.
    */
   tokens: T;
-  /** The service directory as written (relative to `workspaceDir`, or absolute), or `<serviceRootDir>/<key>`. */
+  /** The service directory, relative to `workspaceDir` or absolute: its `dir`, or the one inferred for it. */
   dir: string;
   /** The service directory, absolute: `dir` resolved against the workspace root. */
   resolvedDir: string;
@@ -1257,8 +1359,6 @@ export interface Config<
 > {
   /** User-pinned control-API port, or `undefined` to let stackctl pick a random one at startup. */
   apiPort?: number;
-  /** The directory service directories were inferred under, when the config set one. */
-  serviceRootDir?: string;
   /**
    * The resolved services, **keyed by name** — the same keys the config declared, so
    * `config.services.api.tokens` is that service's tokens and `config.services.ghost` is a
@@ -1341,9 +1441,12 @@ export function findService(name: string): AnyServiceConfig {
   return pkg;
 }
 
-/** The dev-process script/target name for a service (`command.name`, default `'dev'`). */
-export function getDevScript(pkg: AnyServiceConfig): string {
-  return pkg.command?.name ?? 'dev';
+/**
+ * The script or target a service runs as its dev process; `null` for a service a callback runs,
+ * and for one with no dev process.
+ */
+export function getDevScript(pkg: AnyServiceConfig): string | null {
+  return pkg.command?.kind === 'script' ? pkg.command.name : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1995,19 +2098,131 @@ function packageContext(
   });
 }
 
-/**
- * A service's directory when it sets no `dir`: `<serviceRootDir>/<key>` (a trailing
- * slash on the root tolerated). Without a `serviceRootDir` there is nothing to infer from — the
- * types require `dir` then, and this is the backstop for a config that bypassed them.
- */
-function inferredDir(serviceRootDir: string | undefined, name: string): string {
-  if (serviceRootDir === undefined) {
-    throw new Error(
-      `${name} has no \`dir\`, and the config sets no \`serviceRootDir\` to infer it from. ` +
-        `Set \`serviceRootDir\` (e.g. 'apps') at the top level, or \`dir\` on ${name}.`,
-    );
+/** What a directory callback of `serviceDefaults` returned, checked: a non-empty string. */
+function checkedDir(value: unknown, option: 'rootDir' | 'dir', name: string): string {
+  if (typeof value !== 'string' || value === '') {
+    throw new Error(`serviceDefaults.${option} returned ${String(value)} for ${name}, not a directory`); // oxfmt-ignore
   }
-  return `${serviceRootDir.replace(/\/+$/, '')}/${name}`;
+  return value;
+}
+
+/** Where a service lives, and what the config wrote that puts it there. */
+interface ServicePlace {
+  /** Its directory, relative to the workspace or absolute. */
+  dir: string;
+  /**
+   * What decided it, for an error about it: `serviceDefaults.rootDir "apps"`, `its dir "x"`.
+   * Empty when its own `dir` alone did.
+   */
+  from: string[];
+}
+
+/**
+ * Where a service lives. Its `rootDir` is its own, else `serviceDefaults.rootDir` (called with
+ * the service when it is a callback); its `dir` is its own, else what `serviceDefaults.dir`
+ * returns, else its name; and a relative `dir` is under the `rootDir`, when there is one. With no
+ * `dir` and no `rootDir` there is nothing to infer from — the types require one then, and this
+ * is the backstop for a config that bypassed them.
+ */
+function servicePlaceOf(
+  defaults: v.InferOutput<typeof ServiceDefaultsSchema> | undefined,
+  config: ParsedPackage,
+  tokens: TokenRecord,
+): ServicePlace {
+  const { name } = config;
+  // What the config wrote. No `port`: it can come from `.env` files this directory decides.
+  const service: ServiceAsWritten = {
+    name,
+    tags: [...new Set(config.tags ?? [])],
+    tokens: config.tokens ? { ...tokens, ...config.tokens } : tokens,
+  };
+  const from: string[] = [];
+  let rootDir = config.rootDir;
+  if (rootDir !== undefined) {
+    from.push(`its rootDir "${rootDir}"`);
+  } else if (defaults?.rootDir !== undefined) {
+    rootDir =
+      typeof defaults.rootDir === 'function'
+        ? checkedDir(defaults.rootDir({ service }), 'rootDir', name)
+        : defaults.rootDir;
+    from.push(`serviceDefaults.rootDir "${rootDir}"`);
+  }
+  let dir = config.dir;
+  if (dir !== undefined) {
+    // Alone, it is the directory as written: an error names it as `services.<name>.dir`.
+    if (rootDir !== undefined) {
+      from.push(`its dir "${dir}"`);
+    }
+  } else if (defaults?.dir) {
+    dir = checkedDir(defaults.dir({ rootDir, serviceName: name, service }), 'dir', name);
+    from.push(`serviceDefaults.dir "${dir}"`);
+  } else if (rootDir === undefined) {
+    throw new Error(
+      `${name} has no \`dir\` or \`rootDir\`, and \`serviceDefaults\` sets neither. Set ` +
+        `\`serviceDefaults: { rootDir: 'apps' }\` at the top level, or \`dir\` on ${name}.`,
+    );
+  } else {
+    dir = name;
+  }
+  return {
+    dir: rootDir === undefined || path.isAbsolute(dir) ? dir : path.join(rootDir, dir),
+    from,
+  };
+}
+
+/** The names of an application service's `lifecycle` hooks. */
+const SERVICE_HOOKS = [
+  'beforeStart',
+  'afterStart',
+  'afterReady',
+  'beforeStop',
+  'afterStop',
+] as const;
+
+/**
+ * A service's `lifecycle` with `serviceDefaults.lifecycle` under it: a hook only one of them sets
+ * is that one's, as written; a hook both set runs the default's, then the service's own.
+ */
+function mergeLifecycle(
+  defaults: ServiceCallbacks | undefined,
+  own: ServiceCallbacks | undefined,
+): ServiceCallbacks | undefined {
+  if (!defaults || !own) {
+    return own ?? defaults;
+  }
+  type Hook = (ctx: never) => void | Promise<void>;
+  const merged: Partial<Record<(typeof SERVICE_HOOKS)[number], Hook>> = {};
+  for (const hook of SERVICE_HOOKS) {
+    const first = defaults[hook] as Hook | undefined;
+    const second = own[hook] as Hook | undefined;
+    merged[hook] =
+      first && second
+        ? async (ctx) => {
+            await first(ctx);
+            await second(ctx);
+          }
+        : (second ?? first);
+  }
+  return merged as ServiceCallbacks;
+}
+
+/**
+ * A service's `command` resolved: its own when it sets one (`null` included), else the config's
+ * `serviceDefaults.command`, else the `dev` script.
+ */
+function resolveCommand(
+  own: v.InferOutput<typeof CommandInputSchema> | null | undefined,
+  fallback: v.InferOutput<typeof CommandInputSchema> | undefined,
+): Command {
+  const input = own !== undefined ? own : (fallback ?? 'dev');
+  if (input === null) {
+    return null;
+  }
+  const [run, options] = Array.isArray(input) ? input : [input, {}];
+  const watches = options.watches ?? true;
+  return typeof run === 'string'
+    ? { kind: 'script', name: run, watches }
+    : { kind: 'callback', run: run as CommandCallback, watches };
 }
 
 /** A lowercase hostname: DNS labels of `[a-z0-9-]`, none starting or ending with a hyphen. */
@@ -2410,12 +2625,12 @@ export function defineConfig<
   // With no `services` there is nothing to infer `P` from, which leaves it its constraint: no
   // service names then, rather than every string.
   K extends string = string extends Extract<keyof P, string> ? never : Extract<keyof P, string>,
-  RootDir extends string | undefined = undefined,
+  DK extends keyof ServiceDefaultsInput = never,
   I extends string = never,
 >(
   // The second member infers the infra services' names `I` from their keys alone, as `services`'
   // `Record<K, unknown>` infers the service names, for `reverseProxy.routes` to name.
-  opts: DefineConfigOptions<Top, P, K, RootDir, I> & { infra?: { 'docker-compose'?: true | { services?: Record<I, unknown> } } }, // oxfmt-ignore
+  opts: DefineConfigOptions<Top, P, K, DK, I> & { infra?: { 'docker-compose'?: true | { services?: Record<I, unknown> } } }, // oxfmt-ignore
 ): Config<K, P, Top, I> {
   const result = v.safeParse(DefineConfigSchema, opts);
   if (!result.success) {
@@ -2510,22 +2725,38 @@ export function defineConfig<
 
   const tokens = parsed.tokens ?? {};
 
-  /** A service's `dir`: as written, or inferred from `serviceRootDir`. */
-  const dirOf = (config: (typeof parsedPackages)[number]): string =>
-    config.dir ?? inferredDir(parsed.serviceRootDir, config.name);
-  /** A service's directory, absolute. Throws for one outside the workspace. */
+  /**
+   * Where a service lives, as written or inferred from its `rootDir` and `serviceDefaults`, once
+   * (their callbacks are the config's code, called once for each service).
+   */
+  const places = new Map<string, ServicePlace>();
+  const placeOf = (config: (typeof parsedPackages)[number]): ServicePlace => {
+    let place = places.get(config.name);
+    if (place === undefined) {
+      place = servicePlaceOf(parsed.serviceDefaults, config, tokens);
+      places.set(config.name, place);
+    }
+    return place;
+  };
+  const dirOf = (config: (typeof parsedPackages)[number]): string => placeOf(config).dir;
+  /**
+   * A service's directory, absolute. Throws for one outside the workspace, whatever put it
+   * there: its own `dir` or `rootDir`, or `serviceDefaults`.
+   */
   const resolvedDirOf = (config: (typeof parsedPackages)[number]): string => {
-    const dir = dirOf(config);
+    const { dir, from } = placeOf(config);
     const resolvedDir = path.resolve(resolvedWorkspaceDir, dir);
     try {
       envDirs(resolvedWorkspaceDir, resolvedDir);
     } catch (error) {
       if (error instanceof OutsideWorkspaceError) {
-        throw new Error(
-          `services.${config.name}.dir is "${dir}", which is outside the workspace ` +
-            `(${resolvedWorkspaceDir})`,
-          { cause: error },
-        );
+        const what =
+          from.length === 0
+            ? `services.${config.name}.dir is "${dir}"`
+            : `services.${config.name} is at "${dir}" (${from.join(', ')})`;
+        throw new Error(`${what}, which is outside the workspace (${resolvedWorkspaceDir})`, {
+          cause: error,
+        });
       }
       throw error;
     }
@@ -2655,7 +2886,8 @@ export function defineConfig<
   }
 
   const packages = parsedPackages.map((config) => {
-    const { env: ownEnv, ...declared } = config;
+    // Its `rootDir` is settled into `dir`, and its `command` resolved below.
+    const { env: ownEnv, rootDir: _rootDir, ...declared } = config;
     const dir = dirOf(config);
     const resolvedDir = resolvedDirOf(config);
     // The service's own tokens win over the config's, so a service can override a shared value.
@@ -2713,6 +2945,7 @@ export function defineConfig<
       // Stored resolved (config tokens + this service's own) so the exported config exposes
       // each service's tokens: `config.services.api.tokens`.
       tokens: pkgTokens,
+      command: resolveCommand(config.command, parsed.serviceDefaults?.command),
       // Over the tags `declared` holds as written: without duplicates, and `[]` for none.
       tags: [...new Set(config.tags ?? [])],
       port,
@@ -2728,8 +2961,11 @@ export function defineConfig<
           : resolveHealthcheck(config.healthcheck, scope(`${config.name} healthcheck`)),
       // The same value the service's process gets as `PUBLIC_ORIGIN`, on the exported config.
       publicOrigin,
-      // As written: typed over the service's tokens in the config, stackctl's own object here.
-      lifecycle: config.lifecycle as ServiceCallbacks | undefined,
+      // Typed over the service's tokens in the config, stackctl's own object here.
+      lifecycle: mergeLifecycle(
+        parsed.serviceDefaults?.lifecycle as ServiceCallbacks | undefined,
+        config.lifecycle as ServiceCallbacks | undefined,
+      ),
     };
     serviceDetailsOf.set(resolvedService, details);
     buildAddressOf.set(resolvedService, buildAddress);
@@ -2799,7 +3035,6 @@ export function defineConfig<
 
   const resolved: Config<string> = {
     apiPort: parsed.apiPort,
-    serviceRootDir: parsed.serviceRootDir,
     // Back to a record, keyed by name, preserving the declaration order of the keys.
     services: Object.fromEntries(packages.map((pkg) => [pkg.name, pkg])),
     urls,

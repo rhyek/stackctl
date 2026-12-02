@@ -16,7 +16,12 @@ import { runCommand } from './spawn';
 
 let dir: string;
 function pkg(over: Partial<AnyServiceConfig> & { resolvedDir: string }): AnyServiceConfig {
-  return { name: 'x', dir: 'x', ...over } as AnyServiceConfig;
+  return {
+    name: 'x',
+    dir: 'x',
+    command: { kind: 'script', name: 'dev', watches: true },
+    ...over,
+  } as AnyServiceConfig;
 }
 
 beforeAll(() => {
@@ -48,6 +53,23 @@ describe('runner detection', () => {
   });
   test('definesDevScript is false for `command: null` even when a dev script exists', () => {
     expect(definesDevScript(pkg({ resolvedDir: dir, command: null }))).toBe(false);
+  });
+  test('definesDevScript is true for a `command` callback, whatever scripts exist', () => {
+    const command = { kind: 'callback' as const, run: () => {}, watches: true };
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-scripts-none-'));
+    try {
+      expect(definesDevScript(pkg({ resolvedDir: empty, command }))).toBe(true);
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+    }
+  });
+  test('with a `command` callback, the menu hides `dev` alone', () => {
+    const command = { kind: 'callback' as const, run: () => {}, watches: true };
+    expect(menuCommandsOf(pkg({ resolvedDir: dir, command }))).toEqual([
+      'build',
+      'build:clean',
+      'codegen',
+    ]);
   });
   test('lists build and clean scripts as extra commands', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-extra-'));
@@ -256,7 +278,7 @@ describe('make targets', () => {
   test('menuCommandsOf does not surface .PHONY (nor the configured dev target)', () => {
     const p = pkg({
       resolvedDir: mkdir,
-      command: { name: 'start', watches: false },
+      command: { kind: 'script', name: 'start', watches: false },
     });
     expect(menuCommandsOf(p)).toEqual([]);
   });

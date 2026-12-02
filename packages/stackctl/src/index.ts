@@ -13,6 +13,12 @@ export type {
 export type {
   ServiceConfigInput,
   ServiceInput,
+  ServiceDefaultsInput,
+  ServiceAsWritten,
+  ServiceDirContext,
+  ServiceRootDirContext,
+  CommandInput,
+  CommandOptions,
   DefineConfigOptions,
   ResolvedServiceConfig,
   AnyServiceConfig,
@@ -87,6 +93,8 @@ export type {
 } from './infra/types';
 export type { LifecycleContext } from './lifecycle/hooks';
 export type {
+  CommandCallback,
+  CommandContext,
   ServiceCallbacks,
   ServiceHookContext,
   ServiceStartContext,

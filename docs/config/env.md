@@ -11,7 +11,7 @@ see [a service's `env`](./services.md#env).
 
 ```ts
 export default defineConfig({
-  serviceRootDir: 'apps',
+  serviceDefaults: { rootDir: 'apps' },
   env: {
     vars: ({ envs }) => ({
       UPLOADS_DIR: `${envs.STACKCTL_WORKSPACE_DIR}/.data/uploads`,

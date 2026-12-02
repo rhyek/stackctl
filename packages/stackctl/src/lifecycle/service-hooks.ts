@@ -5,6 +5,7 @@ import { type HookOutcome, lifecycleContext, runHook } from './hooks';
 import type {
   ServiceCallbacks,
   ServiceHookContext,
+  ServiceStartContext,
   ServiceStartTrigger,
   ServiceStopTrigger,
 } from './service-types';
@@ -31,6 +32,16 @@ export interface ServiceHooks {
    * when none runs: what a step that follows an abandoned hook waits for.
    */
   commandsEnded(name: string): Promise<void>;
+  /**
+   * What the service's `command` callback gets for a start `trigger` caused, with `data` as its
+   * `data`: its start hooks' context, less what the process that runs it supplies (`exec`, `log`).
+   * Throws when it can't be built: the service's environment, say.
+   */
+  context(
+    name: string,
+    trigger: ServiceStartTrigger,
+    data: Record<string, unknown>,
+  ): Omit<ServiceStartContext, 'exec' | 'log'>;
 }
 
 /**
@@ -97,6 +108,20 @@ export function createServiceHooks(opts: {
         return { error: errorMessage(err) };
       }
       return runHook(fn, ctx, { budget });
+    },
+    context: (name, trigger, data) => {
+      const service = config.services[name]!;
+      return {
+        profile: config.profile,
+        config,
+        workspaceDir: config.workspaceDir,
+        envs: opts.envFor(service) as ServiceStartContext['envs'],
+        tokens: service.tokens,
+        data,
+        trigger,
+        service: serviceDetails(service),
+        buildAddress: serviceBuildAddress(service, config),
+      };
     },
     commandsEnded: async (name) => {
       await Promise.all(commands.get(name) ?? new Set<Promise<void>>());

@@ -100,7 +100,7 @@ describe('proxyTlsFor', () => {
     const dir = workspace();
     const config = defineConfig({
       workspaceDir: dir,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: {
         port: 4000,
         publicAddress: {
@@ -151,7 +151,7 @@ describe('proxyTlsFor', () => {
     const dir = workspace();
     const config = defineConfig({
       workspaceDir: dir,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000 },
       services: { web: { port: 3000 } },
     });
@@ -187,7 +187,7 @@ describe('NODE_EXTRA_CA_CERTS', () => {
     fs.writeFileSync(path.join(dir, 'packages/api/.env'), 'NODE_EXTRA_CA_CERTS=/own.pem\n');
     const cfg = defineConfig({
       workspaceDir: dir,
-      serviceRootDir: 'packages',
+      serviceDefaults: { rootDir: 'packages' },
       reverseProxy: { port: 4000, tls: true, routes: [{ subdomain: 'web', service: 'web' }] },
       services: { web: { port: 3000 }, api: { port: 3001 } },
     });

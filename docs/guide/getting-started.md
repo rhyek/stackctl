@@ -64,7 +64,8 @@ Pass `-y` to accept the defaults without questions.
 import { defineConfig } from 'stackctl';
 
 export default defineConfig({
-  serviceRootDir: 'apps', // each service lives at apps/<name>
+  // each service lives at apps/<name>
+  serviceDefaults: { rootDir: 'apps' },
   services: {
     api: {
       // read from api's .env files, and given to the process as PORT

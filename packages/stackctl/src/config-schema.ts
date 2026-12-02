@@ -10,9 +10,12 @@ import type {
   PublicAddress,
   PublicOriginInput,
   ReverseProxyTls,
+  ServiceDirResolver,
+  ServiceRootDirResolver,
   UrlResolver,
   UrlsResolver,
 } from './config';
+import type { CommandCallback } from './lifecycle/service-types';
 
 // The valibot schemas: the config's shape, defaults and validation. They hold no docs. The types a
 // config is written against — `ServiceConfigInput` and `DefineConfigOptions` in config.ts — are
@@ -66,17 +69,14 @@ export const CommandOptionsSchema = v.strictObject({
   watches: v.optional(v.boolean()),
 });
 
-export const CommandSchema = v.pipe(
-  // `null` = the service has no dev process; stackctl never starts it.
-  v.optional(v.union([v.string(), v.strictTuple([v.string(), CommandOptionsSchema]), v.null()]), 'dev'), // oxfmt-ignore
-  v.transform((c) =>
-    c === null
-      ? null
-      : typeof c === 'string'
-        ? { name: c, watches: true }
-        : { name: c[0], watches: c[1].watches ?? true },
-  ),
-);
+// A `command` as written: a script or target name, or a callback that runs the service, alone or
+// with its options. `defineConfig` resolves it, with `serviceDefaults.command` and the `dev`
+// default, to a `Command`.
+const CommandRunSchema = v.union([v.string(), callback<CommandCallback>()]);
+export const CommandInputSchema = v.union([
+  CommandRunSchema,
+  v.strictTuple([CommandRunSchema, CommandOptionsSchema]),
+]);
 
 // A `port`: a literal, or a callback `defineConfig` resolves to a number before anything
 // downstream sees it.
@@ -174,12 +174,22 @@ export const ServiceEnvSchema = v.pipe(
 // session's, and lifecycle/service-types.ts for an application service's.
 const lifecycleCallback = () => v.optional(callback<(...args: never[]) => unknown>());
 
+// An application service's `lifecycle` hooks, on the service or in `serviceDefaults`.
+const ServiceLifecycleSchema = v.strictObject({
+  beforeStart: lifecycleCallback(),
+  afterStart: lifecycleCallback(),
+  afterReady: lifecycleCallback(),
+  beforeStop: lifecycleCallback(),
+  afterStop: lifecycleCallback(),
+});
+
 // All per-service config is flat (no `run` nesting). The service's *name* is the key it's
 // declared under in `services` (injected by `defineConfig` after parsing), so it isn't a field
 // here; the rest describe how to run/select/link it. Strict, so a misspelled key fails at load
 // rather than being stripped.
 export const ServiceConfigSchema = v.strictObject({
   dir: v.optional(v.string()),
+  rootDir: v.optional(v.string()),
   selectable: v.optional(v.boolean()),
   tags: v.optional(v.array(nonEmptyString())),
   color: v.optional(v.string()),
@@ -188,7 +198,8 @@ export const ServiceConfigSchema = v.strictObject({
   // `defineConfig` resolves a callback to a number before anything downstream sees it, so the
   // *resolved* type is still `number | undefined`.
   port: v.optional(PortSchema),
-  command: CommandSchema,
+  // `null` = the service has no dev process; stackctl never starts it.
+  command: v.optional(v.nullable(CommandInputSchema)),
   autostart: v.optional(v.boolean()),
   // Both resolved to plain strings by `defineConfig`.
   urls: v.optional(UrlsSchema),
@@ -210,15 +221,7 @@ export const ServiceConfigSchema = v.strictObject({
   ),
   env: v.optional(ServiceEnvSchema),
   // Strict, as the infra ones are: a misspelled hook is an error.
-  lifecycle: v.optional(
-    v.strictObject({
-      beforeStart: lifecycleCallback(),
-      afterStart: lifecycleCallback(),
-      afterReady: lifecycleCallback(),
-      beforeStop: lifecycleCallback(),
-      afterStop: lifecycleCallback(),
-    }),
-  ),
+  lifecycle: v.optional(ServiceLifecycleSchema),
 });
 
 // `reverseProxy.publicAddress`, as written or as its callback returns it. Its domains' hostname
@@ -338,11 +341,19 @@ export const InfraSchema = v.pipe(
   ),
 );
 
+// What every service takes when it doesn't set the field itself. Strict, as a service is.
+export const ServiceDefaultsSchema = v.strictObject({
+  rootDir: v.optional(v.union([v.string(), callback<ServiceRootDirResolver>()])),
+  dir: v.optional(callback<ServiceDirResolver>()),
+  command: v.optional(CommandInputSchema),
+  lifecycle: v.optional(ServiceLifecycleSchema),
+});
+
 export const DefineConfigSchema = v.strictObject({
   apiPort: v.optional(finiteNumber()),
   // Keyed by service name; the key becomes the service's `name`.
   services: v.optional(v.record(nonEmptyString(), ServiceConfigSchema)),
-  serviceRootDir: v.optional(v.string()),
+  serviceDefaults: v.optional(ServiceDefaultsSchema),
   urls: v.optional(UrlsSchema),
   reverseProxy: v.optional(ReverseProxySchema),
   infra: v.optional(InfraSchema),
