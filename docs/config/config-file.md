@@ -66,7 +66,7 @@ Most options take a literal or a callback. A service's callbacks get one object:
 | -------------- | ---------------------------------------------------------------------------------------------- |
 | `envs`         | The environment the service gets: its resolved [`.env` files](../guide/env.md) and the shell's. |
 | `tokens`       | The top-level `tokens`, with the service's own merged over them.                               |
-| `service`      | `{ name, kind }`, and for `healthcheck` and `urls` also `port`, `route` and `publicOrigin`.    |
+| `service`      | `{ name, kind, tags }`, and for `healthcheck` and `urls` also `port`, `route` and `publicOrigin`. |
 | `port`         | `healthcheck` and `urls` only: the service's port, as a `number`.                              |
 | `buildAddress` | `healthcheck` and `urls` only: builds a URL from the service's origin. See [`buildAddress`](./urls.md#buildaddress). |
 

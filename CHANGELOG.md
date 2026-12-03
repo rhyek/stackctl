@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+
+### Features
+
+- **Every callback that gets a `service` also gets its `tags`**, a `command` callback and the
+  lifecycle hooks included.
+
 ## 0.13.0
 
 ### Features

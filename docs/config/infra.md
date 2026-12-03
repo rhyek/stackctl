@@ -223,7 +223,7 @@ The [lifecycle context](./lifecycle.md#what-a-hook-receives), and:
 | `trigger`      | What started this run. See [What started the run](#what-started-the-run).                    |
 | `compose`      | `compose(args, opts?)`: runs `docker compose <args>` on this project.                       |
 | `fresh`        | `afterReady` only. `true` when this run created the service's data. See [Seeding with `fresh`](#seeding-with-fresh). |
-| `service`      | This infra service: `{ name, kind, port, route, publicOrigin }`.                            |
+| `service`      | This infra service: `{ name, kind, tags, port, route, publicOrigin }`.                      |
 | `buildAddress` | Builds a URL from the service's origin. See [`buildAddress`](./urls.md#buildaddress).        |
 | `control`      | A client for the running session, or `undefined`. See [Driving the session](#driving-the-session). |
 

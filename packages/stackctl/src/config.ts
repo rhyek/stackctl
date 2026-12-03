@@ -123,6 +123,8 @@ export interface ServiceIdentity {
   name: string;
   /** `'service'` for an application service, `'infra'` for an infra service. */
   kind: 'service' | 'infra';
+  /** Its tags, without duplicates; `[]` when it has none. */
+  tags: string[];
 }
 
 /**
@@ -1883,7 +1885,7 @@ function resolveInfraService(
     envFilesLoaded: () => string[];
   },
 ): ResolvedInfraService {
-  const identity: ServiceIdentity = { name, kind: 'infra' };
+  const identity: ServiceIdentity = { name, kind: 'infra', tags: [...new Set(tags ?? [])] };
   const reach = reachOf(opts.reverseProxy, name);
   // Before `enabled` is read: a route with nothing to point at is a config bug in every profile.
   if (reach.routed && port === undefined) {
@@ -1943,7 +1945,7 @@ function resolveInfraService(
   const resolved: ResolvedInfraService = {
     lifecycle: lifecycle as InfraServiceCallbacks | undefined,
     enabled: isEnabled,
-    tags: [...new Set(tags ?? [])],
+    tags: identity.tags,
     port: resolvedPort,
     publicOrigin,
     urls: isEnabled
@@ -1980,6 +1982,7 @@ export function serviceDetails(service: AnyServiceConfig): ServiceDetails {
     serviceDetailsOf.get(service) ?? {
       name: service.name,
       kind: 'service',
+      tags: [...new Set(service.tags ?? [])],
       port: service.port,
       route: null,
       publicOrigin: service.publicOrigin,
@@ -2010,12 +2013,15 @@ export function serviceBuildAddress(
  */
 export function infraServiceDetails(
   name: string,
-  service: { port?: number | undefined; publicOrigin?: string | undefined } | undefined,
+  service:
+    | { tags?: string[] | undefined; port?: number | undefined; publicOrigin?: string | undefined }
+    | undefined,
 ): ServiceDetails {
   return (
     (service && serviceDetailsOf.get(service)) ?? {
       name,
       kind: 'infra',
+      tags: [...new Set(service?.tags ?? [])],
       port: service?.port,
       route: null,
       publicOrigin: service?.publicOrigin,
@@ -2907,7 +2913,12 @@ export function defineConfig<
     const env =
       ownVars === undefined ? beforeOwnVars : envsFor(resolvedDir, serviceVars, envOptions);
     const baseCtx = once((): ConfigContext => ({ envs: env.envs(), tokens: pkgTokens }));
-    const identity: ServiceIdentity = { name: config.name, kind: 'service' };
+    const identity: ServiceIdentity = {
+      name: config.name,
+      kind: 'service',
+      // Without duplicates, and `[]` for none.
+      tags: [...new Set(config.tags ?? [])],
+    };
     // Resolved first so the `healthcheck`/`urls` callbacks below can read it, and stored on the
     // resolved service so nothing downstream ever encounters a callback.
     const port = resolvePort(config, () => ({ ...baseCtx(), service: identity }), env.files);
@@ -2947,7 +2958,7 @@ export function defineConfig<
       tokens: pkgTokens,
       command: resolveCommand(config.command, parsed.serviceDefaults?.command),
       // Over the tags `declared` holds as written: without duplicates, and `[]` for none.
-      tags: [...new Set(config.tags ?? [])],
+      tags: identity.tags,
       port,
       dir,
       resolvedDir,

@@ -24,8 +24,8 @@ export interface ServiceHookContext<
   /** What caused this start or stop. */
   trigger: G;
   /**
-   * The service this hook belongs to: its `name`, its `port`, where the dev reverse proxy serves
-   * it (`route`) and its `publicOrigin`.
+   * The service this hook belongs to: its `name`, its `tags`, its `port`, where the dev reverse
+   * proxy serves it (`route`) and its `publicOrigin`.
    */
   service: ServiceDetails;
   /**
