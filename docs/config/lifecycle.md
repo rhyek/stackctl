@@ -249,7 +249,7 @@ Each level adds fields of its own:
 | A hook of              | Also gets                                                                             |
 | ---------------------- | ------------------------------------------------------------------------------------- |
 | The session            | `mode`: `ui` (the terminal UI), `headless` or `detached` (`start --detach`).          |
-| An application service | [`trigger`](#trigger); `service`, `{ name, kind, port, route, publicOrigin }`; [`buildAddress`](./urls.md#buildaddress). Its `tokens` have the service's own merged over the top-level ones. |
+| An application service | [`trigger`](#trigger); `service`, `{ name, kind, tags, port, route, publicOrigin }`; [`buildAddress`](./urls.md#buildaddress). Its `tokens` have the service's own merged over the top-level ones. |
 | The Compose project    | [`trigger`](#trigger); `compose`.                                                     |
 | An infra service       | [`trigger`](#trigger); `service`; `buildAddress`; `compose`; `control`; `fresh` in `afterReady`. See [Infra](./infra.md#what-a-callback-receives). |
 

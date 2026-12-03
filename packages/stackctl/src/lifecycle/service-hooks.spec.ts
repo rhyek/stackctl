@@ -14,6 +14,7 @@ test("run builds the service's context", async () => {
     services: {
       api: {
         port: 21001,
+        tags: ['backend', 'backend'],
         tokens: { region: 'us-east', scheme: 'http' },
         urls: (ctx) => {
           urlsSaw = ctx;
@@ -46,6 +47,7 @@ test("run builds the service's context", async () => {
   expect(seen!.trigger).toBe('session');
   expect(seen!.service.name).toBe('api');
   expect(seen!.service.port).toBe(21001);
+  expect(seen!.service.tags).toEqual(['backend']);
   expect(seen!.buildAddress()).toBe('http://localhost:21001');
   // What its `urls` callbacks got, the same objects.
   expect(seen!.service).toBe(urlsSaw!.service);
@@ -176,7 +178,9 @@ test("context is what a service's `command` callback gets, less what its process
     workspaceDir: '/ws',
     serviceDefaults: { rootDir: 'packages' },
     tokens: { domain: 'example.com' },
-    services: { api: { port: 21001, tokens: { region: 'us-east' }, command: () => {} } },
+    services: {
+      api: { port: 21001, tags: ['http'], tokens: { region: 'us-east' }, command: () => {} },
+    },
   }) as unknown as Config<string>;
   const hooks = createServiceHooks({
     config,
@@ -192,6 +196,7 @@ test("context is what a service's `command` callback gets, less what its process
   expect(ctx.workspaceDir).toBe('/ws');
   expect(ctx.service.name).toBe('api');
   expect(ctx.service.port).toBe(21001);
+  expect(ctx.service.tags).toEqual(['http']);
   expect(ctx.buildAddress({ path: '/health' })).toBe('http://localhost:21001/health');
   expect(ctx.tokens).toEqual({ domain: 'example.com', region: 'us-east' });
   expect(ctx.envs).toEqual({ GREETING: 'hello' });

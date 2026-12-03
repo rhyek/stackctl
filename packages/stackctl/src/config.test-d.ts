@@ -578,6 +578,7 @@ describe('reverseProxy.routes', () => {
           // a port callback gets which service it is for, and nothing resolved yet
           port: (ctx) => {
             expectTypeOf(ctx.service).toEqualTypeOf<ServiceIdentity>();
+            expectTypeOf(ctx.service.tags).toEqualTypeOf<string[]>();
             expectTypeOf(ctx.service).not.toHaveProperty('shortName');
             expectTypeOf(ctx).not.toHaveProperty('port');
             return 3000;
@@ -1275,6 +1276,8 @@ describe('a `command` callback', () => {
           expectTypeOf(ctx.tokens.region).toEqualTypeOf<'us'>();
           expectTypeOf(ctx.tokens).not.toHaveProperty('queue');
           expectTypeOf(ctx.service.name).toEqualTypeOf<string>();
+          expectTypeOf(ctx.service.tags).toEqualTypeOf<string[]>();
+          expectTypeOf(ctx.envs).toEqualTypeOf<Envs>();
         },
       },
       services: { api: { tokens: { queue: 'jobs' } } },
@@ -1292,6 +1295,7 @@ describe('a `command` callback', () => {
             expectTypeOf(ctx.tokens.region).toEqualTypeOf<'us'>();
             expectTypeOf(ctx.trigger).toEqualTypeOf<ServiceStartTrigger>();
             expectTypeOf(ctx.service.name).toEqualTypeOf<string>();
+            expectTypeOf(ctx.service.tags).toEqualTypeOf<string[]>();
             expectTypeOf(ctx.tokens).not.toHaveProperty('queue');
             await ctx.exec('docker', ['rm', '-f', ctx.service.name], { reject: false });
           },

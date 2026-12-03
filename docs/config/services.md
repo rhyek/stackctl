@@ -408,8 +408,8 @@ serviceDefaults: {
   config wrote them.
 - **`dir` also gets the `rootDir`** that applies to the service: its own, else the default's,
   else `undefined`.
-- **A `command` callback and a hook here** get the service they run for as `service`, and the
-  config's top-level `tokens`.
+- **A `command` callback and a hook here** get the service they run for as `service` (its
+  `name`, `tags`, `port` and the rest), its `envs`, and the config's top-level `tokens`.
 
 ## Service names
 

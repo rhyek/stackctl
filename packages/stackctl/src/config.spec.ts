@@ -1998,7 +1998,7 @@ describe('reverseProxy.routes', () => {
       expect(mail.publicOrigin).toBe('http://mail.example.test:4000');
       expect(mail.urls).toEqual(['http://mail.example.test:4000/inbox']);
       expect(seen).toEqual([
-        { name: 'mail', kind: 'infra', port: 8025, route: { host: 'mail.example.test', subdomain: 'mail' }, publicOrigin: 'http://mail.example.test:4000' }, // oxfmt-ignore
+        { name: 'mail', kind: 'infra', tags: [], port: 8025, route: { host: 'mail.example.test', subdomain: 'mail' }, publicOrigin: 'http://mail.example.test:4000' }, // oxfmt-ignore
       ]);
     });
 
@@ -2076,7 +2076,7 @@ describe('reverseProxy.routes', () => {
       });
       expect(cfg.services.web.publicOrigin).toBeUndefined();
       expect(cfg.services.docs.publicOrigin).toBeUndefined();
-      expect(seen).toEqual([{ name: 'web', kind: 'service', port: 3000, route: null, publicOrigin: undefined }]); // oxfmt-ignore
+      expect(seen).toEqual([{ name: 'web', kind: 'service', tags: [], port: 3000, route: null, publicOrigin: undefined }]); // oxfmt-ignore
       expect(packageEnvLayer(cfg.services.web, { resolvedWorkspaceDir: getWorkspaceDir(), read: () => null })).not.toHaveProperty('PUBLIC_ORIGIN'); // oxfmt-ignore
       expect(
         packageEnvLayer(cfg.services.web, {
@@ -2150,8 +2150,8 @@ describe('reverseProxy.routes', () => {
     });
     expect(cfg.services.api.urls).toEqual(['https://api.example.test']);
     expect(seen).toEqual([
-      { name: 'core', kind: 'service', port: 3001, route: null, publicOrigin: 'http://localhost:3001' }, // oxfmt-ignore
-      { name: 'api', kind: 'service', port: 3000, route: { host: 'api.example.test', subdomain: 'api' }, publicOrigin: 'http://api.example.test:4000' }, // oxfmt-ignore
+      { name: 'core', kind: 'service', tags: [], port: 3001, route: null, publicOrigin: 'http://localhost:3001' }, // oxfmt-ignore
+      { name: 'api', kind: 'service', tags: [], port: 3000, route: { host: 'api.example.test', subdomain: 'api' }, publicOrigin: 'http://api.example.test:4000' }, // oxfmt-ignore
     ]);
   });
 
@@ -2159,9 +2159,14 @@ describe('reverseProxy.routes', () => {
     const seen: unknown[] = [];
     defineConfig({
       serviceDefaults: { rootDir: 'packages' },
-      services: { api: { port: ({ service }) => (seen.push(service), 3000) } },
+      services: {
+        api: {
+          tags: ['backend', 'http', 'backend'],
+          port: ({ service }) => (seen.push(service), 3000),
+        },
+      },
     });
-    expect(seen).toEqual([{ name: 'api', kind: 'service' }]);
+    expect(seen).toEqual([{ name: 'api', kind: 'service', tags: ['backend', 'http'] }]);
   });
 
   test('offers no service to workspace-wide urls', () => {
@@ -2921,7 +2926,7 @@ describe('publicOrigin', () => {
     expect(cfg.services.web.urls).toEqual(['https://app.example.test', 'https://app.example.test/todos', 'https://app.example.test/x']); // oxfmt-ignore
     expect(cfg.services.docs.urls).toEqual(['https://www.example.test/docs']);
     expect(packageEnvLayer(cfg.services.web, { resolvedWorkspaceDir: getWorkspaceDir(), read: () => null })).toMatchObject({ PUBLIC_ORIGIN: 'https://app.example.test' }); // oxfmt-ignore
-    expect(seen).toEqual([{ name: 'web', kind: 'service', port: 3000, route: null, publicOrigin: 'https://app.example.test' }]); // oxfmt-ignore
+    expect(seen).toEqual([{ name: 'web', kind: 'service', tags: [], port: 3000, route: null, publicOrigin: 'https://app.example.test' }]); // oxfmt-ignore
     // Routing is untouched: the same routes, no host of its own, and the healthcheck on loopback.
     expect(cfg.reverseProxy).toEqual(plain.reverseProxy);
     expect(proxyHostsFor(cfg, cfg.services.web)).toEqual([]);
@@ -3773,6 +3778,7 @@ describe('infra service port and route', () => {
         service: {
           name: 'mail',
           kind: 'infra',
+          tags: [],
           port: 8025,
           route: { host: 'mail.example.test', subdomain: 'mail' },
           publicOrigin: 'http://mail.example.test:4000',
@@ -3787,6 +3793,7 @@ describe('infra service port and route', () => {
     expect(infraServiceDetails('mail', cfg.infra!['docker-compose']!.services.mail)).toEqual({
       name: 'mail',
       kind: 'infra',
+      tags: [],
       port: 8025,
       route: { host: 'mail.example.test', subdomain: 'mail' },
       publicOrigin: 'http://mail.example.test:4000',
@@ -3804,11 +3811,12 @@ describe('infra service port and route', () => {
     const seen: unknown[] = [];
     withServices({
       mail: {
+        tags: ['mail', 'mail'],
         enabled: ({ service }) => (seen.push(['enabled', service]), true),
         port: ({ service }) => (seen.push(['port', service]), 8025),
       },
     });
-    const service = { name: 'mail', kind: 'infra' };
+    const service = { name: 'mail', kind: 'infra', tags: ['mail'] };
     expect(seen).toEqual([
       ['enabled', service],
       ['port', service],
