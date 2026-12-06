@@ -61,5 +61,7 @@ export default defineConfig({
       files: ['example/apps/frontend/src/components/ui/**'],
       options: { sortImports: false },
     },
+    // Last: the shared style alone for synced-utils/, so the mirror carries no rewrite.
+    ...oxfmtConfig.overrides,
   ],
 });
