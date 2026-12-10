@@ -734,6 +734,49 @@ describe('the commands menu', () => {
     const hint = hintsFor(keyContext(open(), context()), 'menu').find((h) => h.key === '↑ ↓')!;
     expect(run(open(), [{ click: hint.action }]).state.menu?.selected).toBe(1);
   });
+
+  describe('on a screen that runs only the commands it found (a web UI tab)', () => {
+    const ctx = context({ canTypeCommand: false });
+    const openHere = (name = 'web') =>
+      run(focusOn(name), [{ key: { type: 'open-commands' } }], { ctx }).state;
+
+    test('↑ and ↓ wrap over the scripts alone', () => {
+      const up = run(openHere(), [{ key: { type: 'menu-move', delta: -1 } }], { ctx }).state;
+      expect(up.menu?.selected).toBe(1);
+      expect(keyContext(up, ctx).menu?.customSelected).toBe(false);
+      const down = run(up, [{ key: { type: 'menu-move', delta: 1 } }], { ctx }).state;
+      expect(down.menu?.selected).toBe(0);
+    });
+
+    test('there is no custom command to select, type into or run', () => {
+      const menu = openHere();
+      const tried = run(
+        menu,
+        [
+          { click: { type: 'custom-command' } },
+          { key: { type: 'custom-input', text: 'rm -rf .' } },
+          { key: { type: 'custom-backspace' } },
+        ],
+        { ctx },
+      );
+      expect(tried.state).toEqual(menu);
+      const past = run(menu, [{ click: { type: 'run-command', row: 2 } }], { ctx });
+      expect(past.effects).toEqual([]);
+    });
+
+    test('a script still runs', () => {
+      expect(run(openHere(), [{ key: { type: 'run-command' } }], { ctx }).effects).toEqual([
+        { type: 'run-script', service: 'web', script: 'build' },
+      ]);
+    });
+
+    test('the menu stays shut on a service with no commands found', () => {
+      const none = context({ canTypeCommand: false, commands: { web: ['build'] } });
+      const state = run(focusOn('api'), [{ key: { type: 'open-commands' } }], { ctx: none }).state; // oxfmt-ignore
+      expect(state.mode).toBe('normal');
+      expect(state.menu).toBeNull();
+    });
+  });
 });
 
 describe('the reducer', () => {

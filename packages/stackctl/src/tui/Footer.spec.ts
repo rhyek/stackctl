@@ -791,6 +791,25 @@ describe('the commands menu', () => {
     expect(rows[rows.length - 2]).toBe('^c quit');
   });
 
+  test('on a screen that runs only the commands it found, it lists those alone', () => {
+    const snap = running();
+    const state = open();
+    const layout = footerLayout(snap, state, 104, { canQuit: false });
+    const menu = menuLayout(snap, state, 104, {
+      commands,
+      rects: layout.rects,
+      canQuit: false,
+      canTypeCommand: false,
+    })!;
+    expect(menu.rows.map((row) => row.map((s) => s.text).join(''))).toEqual([
+      '╭ api · run ────────────────────────────────╮',
+      '│ ❯ add-random-todo                         │',
+      '│ ↑ ↓ choose  ← → service  ⏎ run  esc close │',
+      '╰───────────────────────────────────────────╯',
+    ]);
+    expect(menu.targets.map((t) => t.id)).not.toContain('menu:custom');
+  });
+
   test('its targets cover their cells: rows inside the walls, and each hint', () => {
     const { rows, menu } = screen(open({ selected: 1 }), 104, 16);
     // Footer row 0 (the rule line) is the frame's fifth row from the bottom.

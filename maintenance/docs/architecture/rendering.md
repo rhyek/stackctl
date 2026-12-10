@@ -190,7 +190,10 @@ mode the filter row — and the links row (more when it wraps).
 ### The commands menu
 
 `menuLayout` lays the menu out as a box of rows (title, the service's scripts, `custom command…`,
-its hint row) aligned with the focused entry and clamped on screen. `CommandsMenu` renders it as a
+its hint row) aligned with the focused entry and clamped on screen. A web UI tab
+(`canTypeCommand: false`) has no custom row: `menuRowsOf` (`ui-state.ts`) is the one place that
+says which rows a service's menu has, for the reducer, the key context and the layout alike, and
+`m` opens nothing on a service with no rows. `CommandsMenu` renders it as a
 child of `Footer` with `position="absolute"` and `bottom="100%"`, so its bottom edge sits on the
 footer's top edge and it **takes no layout height**: it covers the log rows under it instead of
 reflowing them. Every cell inside its walls is written, so nothing under it shows through. Its

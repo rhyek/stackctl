@@ -103,7 +103,12 @@ export function RunScreen({
   }, [blinking]);
   const footer = useMemo(
     () =>
-      guardedFooterLayout(session, snapshot, ui, columns, { commands, blinkLit, canQuit: owner }),
+      guardedFooterLayout(session, snapshot, ui, columns, {
+        commands,
+        blinkLit,
+        canQuit: owner,
+        canTypeCommand: owner,
+      }),
     [session, snapshot, ui, columns, commands, blinkLit, owner],
   );
   const menu = useMemo(
@@ -111,6 +116,7 @@ export function RunScreen({
       guardedMenuLayout(session, snapshot, ui, columns, {
         commands,
         canQuit: owner,
+        canTypeCommand: owner,
         rects: footer.rects,
         maxRows: rows - footer.height,
       }),
@@ -155,6 +161,7 @@ export function RunScreen({
       hasSelection: l.selection.hasSelection(),
       hasStickyToast: l.toasts.toasts.some((t) => t.duration === 'sticky'),
       canQuit: owner,
+      canTypeCommand: owner,
     };
   }, [commands, owner]);
 
