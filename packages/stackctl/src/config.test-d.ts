@@ -361,7 +361,7 @@ describe('webui', () => {
         expectTypeOf(ctx.profile).toEqualTypeOf<Profile>();
         expectTypeOf(ctx.envs).toEqualTypeOf<ConfigContext['envs']>();
         expectTypeOf(ctx.tokens.tld).toEqualTypeOf<'test'>();
-        return ctx.profile === 'preview' ? { port: Number(ctx.envs.WEBUI_PORT) } : false;
+        return ctx.profile === 'staging' ? { port: Number(ctx.envs.WEBUI_PORT) } : false;
       },
       reverseProxy: {
         port: 4000,
