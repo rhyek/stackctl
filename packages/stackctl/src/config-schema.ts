@@ -14,6 +14,7 @@ import type {
   ServiceRootDirResolver,
   UrlResolver,
   UrlsResolver,
+  WebuiResolver,
 } from './config';
 import type { CommandCallback } from './lifecycle/service-types';
 
@@ -271,13 +272,28 @@ export const ReverseProxySchema = v.strictObject({
   ),
 });
 
-// The session's web UI: `true`, or its options. `defineConfig` resolves the `port` callback.
+const WebuiOptionsSchema = v.strictObject({
+  port: v.optional(finiteNumber()),
+  allowedOrigins: v.optional(v.array(v.string())),
+});
+
+// What a `webui` callback returns: `true`, the options, or `false` for no web UI. Its port may be
+// any number: one read from an unset env var is `NaN`, which fails only a session, as a missing
+// STACKCTL_WEBUI_PORT does, and not every command.
+export const WebuiResultSchema = v.union([
+  v.boolean(),
+  v.strictObject({
+    ...WebuiOptionsSchema.entries,
+    port: v.optional(v.union([v.number(), v.nan()])),
+  }),
+]);
+
+// The session's web UI: `true`, its options, or a callback `defineConfig` resolves for the
+// session's profile.
 export const WebuiSchema = v.union([
   v.literal(true),
-  v.strictObject({
-    port: v.optional(v.union([finiteNumber(), callback<(ctx: ConfigContext) => number>()])),
-    allowedOrigins: v.optional(v.array(v.string())),
-  }),
+  WebuiOptionsSchema,
+  callback<WebuiResolver>(),
 ]);
 
 // Strict throughout: a misspelled callback (`onReady`) must be an error, not a silently ignored key.

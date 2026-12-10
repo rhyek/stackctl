@@ -50,6 +50,7 @@ import {
   type WorkspaceUrlsContext,
   type ResolvedWebui,
   type WebuiInput,
+  type WebuiResolver,
 } from './config';
 import type {
   BuildAddressOptionsSchema,
@@ -340,7 +341,7 @@ describe('key narrowing survives a config of nothing but callbacks', () => {
 });
 
 describe('webui', () => {
-  test('a route may name the web UI once webui is set, `true` or an object', () => {
+  test('a route may name the web UI once webui is set: `true`, an object or a callback', () => {
     defineConfig({
       serviceDefaults: { rootDir: 'packages' },
       webui: true,
@@ -349,19 +350,33 @@ describe('webui', () => {
     });
     defineConfig({
       serviceDefaults: { rootDir: 'packages' },
+      webui: { port: 4100 },
+      reverseProxy: { port: 4000, routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }] },
+      services: { api: { port: 3000 } },
+    });
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
       tokens: { tld: 'test' },
-      webui: {
-        port: (ctx) => {
-          expectTypeOf(ctx.envs).toEqualTypeOf<ConfigContext['envs']>();
-          expectTypeOf(ctx.tokens.tld).toEqualTypeOf<'test'>();
-          return Number(ctx.envs.WEBUI_PORT);
-        },
+      webui: (ctx) => {
+        expectTypeOf(ctx.profile).toEqualTypeOf<Profile>();
+        expectTypeOf(ctx.envs).toEqualTypeOf<ConfigContext['envs']>();
+        expectTypeOf(ctx.tokens.tld).toEqualTypeOf<'test'>();
+        return ctx.profile === 'preview' ? { port: Number(ctx.envs.WEBUI_PORT) } : false;
       },
       reverseProxy: {
         port: 4000,
         routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }],
       },
       services: { api: { port: 3000 } },
+    });
+  });
+
+  test('a port is a number, not a callback', () => {
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      // @ts-expect-error -- `port` takes a number; a callback goes on `webui` itself (TS2322)
+      webui: { port: () => 4100 },
+      services: { api: {} },
     });
   });
 
@@ -396,7 +411,9 @@ describe('webui', () => {
 
   test('the option and its resolved form', () => {
     type Opts = DefineConfigOptions<TokenRecord, Record<string, unknown>, string, 'rootDir'>;
-    expectTypeOf<Opts['webui']>().toEqualTypeOf<true | WebuiInput | undefined>();
+    expectTypeOf<Opts['webui']>().toEqualTypeOf<true | WebuiInput | WebuiResolver | undefined>();
+    expectTypeOf<WebuiInput['port']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<ReturnType<WebuiResolver>>().toEqualTypeOf<WebuiInput | boolean>();
     expectTypeOf<WebuiInput['allowedOrigins']>().toEqualTypeOf<string[] | undefined>();
     const config = defineConfig({
       serviceDefaults: { rootDir: 'packages' },

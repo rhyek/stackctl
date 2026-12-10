@@ -4974,29 +4974,91 @@ describe('webui', () => {
     expect(withWebui(true).webui?.port).toBe(4102);
   });
 
-  test('resolves a port callback over the workspace context', () => {
-    fs.writeFileSync(path.join(ws, '.env'), 'MY_PORT=4103\n');
-    const port = ({ envs }: { envs: Record<string, string | undefined> }) => Number(envs.MY_PORT);
-    const cfg = withWebui({ port });
-    expect(cfg.webui?.port).toBe(4103);
-    expect(cfg.webui!.port).toBe(4103);
-    expect(cfg.webui!.portError).toBeNull();
+  describe('as a callback', () => {
+    const profile = process.env.STACKCTL_PROFILE;
+    afterEach(() => {
+      if (profile === undefined) {
+        delete process.env.STACKCTL_PROFILE;
+      } else {
+        process.env.STACKCTL_PROFILE = profile;
+      }
+    });
+
+    type Ctx = { profile: string; envs: Record<string, string | undefined> };
+    // The web UI in one profile only, on a port from its env files.
+    const onlyIn =
+      (wanted: string) =>
+      ({ profile, envs }: Ctx) =>
+        profile === wanted ? { port: Number(envs.MY_PORT) } : false;
+
+    test("gets the session's profile and the workspace's envs", () => {
+      process.env.STACKCTL_PROFILE = 'preview';
+      fs.writeFileSync(path.join(ws, '.env.preview'), 'MY_PORT=4103\n');
+      const seen: unknown[] = [];
+      const cfg = withWebui((ctx: Ctx) => {
+        seen.push({ profile: ctx.profile, port: ctx.envs.MY_PORT });
+        return { port: Number(ctx.envs.MY_PORT), allowedOrigins: ['https://console.example.dev'] }; // oxfmt-ignore
+      });
+      expect(seen).toEqual([{ profile: 'preview', port: '4103' }]);
+      expect(cfg.webui).toEqual({
+        port: 4103,
+        portError: null,
+        allowedOrigins: ['https://console.example.dev'],
+      });
+    });
+
+    test('false leaves the web UI off in that profile', () => {
+      process.env.STACKCTL_PROFILE = 'preview';
+      fs.writeFileSync(path.join(ws, '.env.preview'), 'MY_PORT=4104\n');
+      expect(withWebui(onlyIn('preview')).webui?.port).toBe(4104);
+      process.env.STACKCTL_PROFILE = 'development';
+      expect(withWebui(onlyIn('preview')).webui).toBeUndefined();
+    });
+
+    test('true is the block with no options: its port from STACKCTL_WEBUI_PORT', () => {
+      fs.writeFileSync(path.join(ws, '.env'), 'STACKCTL_WEBUI_PORT=4105\n');
+      expect(withWebui(() => true).webui?.port).toBe(4105);
+    });
+
+    test('a route to the web UI loads in a profile where it is off', () => {
+      process.env.STACKCTL_PROFILE = 'development';
+      const cfg = withWebui(onlyIn('preview'), {
+        reverseProxy: { port: 4000, routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }] }, // oxfmt-ignore
+      });
+      expect(cfg.webui).toBeUndefined();
+      expect(cfg.reverseProxy?.routes).toEqual([
+        { subdomain: ['stackctl'], service: 'stackctl:webui' },
+      ]);
+    });
+
+    test('a callback that throws fails the load, with what it threw', () => {
+      expect(() =>
+        withWebui(() => {
+          throw new Error('PREVIEW_PORT is not set');
+        }),
+      ).toThrow('webui: the callback threw: PREVIEW_PORT is not set');
+    });
+
+    test('a result that is not the options, true or false fails the load', () => {
+      expect(() => withWebui(() => ({ port: 4106, origins: [] }))).toThrow(/webui/);
+      expect(() => withWebui(() => 4106)).toThrow(/webui/);
+    });
+
+    test('a port the callback returns is checked like a literal one', () => {
+      const cfg = withWebui(() => ({ port: Number(undefined) }));
+      expect(cfg.webui?.port).toBeNull();
+      expect(cfg.webui!.portError).toMatch('webui.port NaN is not a port');
+    });
+  });
+
+  test('a port is a number: a callback for it is an error', () => {
+    expect(() => withWebui({ port: () => 4107 })).toThrow(/webui/);
   });
 
   test('leaves a missing port to the session: the config loads, saying why it has none', () => {
     const cfg = withWebui({});
     expect(cfg.webui).toMatchObject({ port: null, allowedOrigins: [] });
     expect(cfg.webui!.portError).toMatch(/webui\.port.*STACKCTL_WEBUI_PORT/s);
-  });
-
-  test('a port callback that throws fails only the session, with what it threw', () => {
-    const cfg = withWebui({
-      port: () => {
-        throw new Error('WEBUI_PORT is not set');
-      },
-    });
-    expect(cfg.webui?.port).toBeNull();
-    expect(cfg.webui!.portError).toMatch('webui.port: callback threw: WEBUI_PORT is not set');
   });
 
   test('the reason a port is missing travels with a copy of the config', () => {
@@ -5014,11 +5076,6 @@ describe('webui', () => {
       expect(cfg.webui!.portError).toMatch(`STACKCTL_WEBUI_PORT is "${value}"`);
     },
   );
-
-  test('rejects a callback that returns no port, when the session asks', () => {
-    const cfg = withWebui({ port: () => Number(undefined) });
-    expect(cfg.webui!.portError).toMatch('webui.port: callback returned NaN');
-  });
 
   test.each([
     ['a service', { port: 3000 }, {}, "webui.port 3000 is also web's port"],
