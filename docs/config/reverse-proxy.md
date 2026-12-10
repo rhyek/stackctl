@@ -183,6 +183,7 @@ Before forwarding, the proxy checks the service's state:
 | not part of the session                 | Forwarded to its port anyway, so an app you run yourself is reachable.    |
 | an infra service still coming up        | A **503**, `starting`.                                                    |
 | an infra service disabled in this profile | A **503**, `disabled`.                                                  |
+| the web UI, off in this profile         | A **503**, `disabled`.                                                    |
 
 A 503 is an HTML page that refreshes itself, or JSON when the request doesn't accept HTML,
 with `Retry-After`.

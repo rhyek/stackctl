@@ -15,6 +15,7 @@ import {
   PublicOriginInputSchema,
   type ReverseProxyRouteSchema,
   ReverseProxyTlsSchema,
+  WebuiResultSchema,
 } from './config-schema';
 import {
   ENV_NAME_RE,
@@ -1050,20 +1051,33 @@ export const WEBUI_ROUTE = 'stackctl:webui';
  * The session's web UI, as written: the session serves its terminal UI to browsers, one view per
  * tab, on `port` (loopback only). `true` is `{}`.
  */
-export interface WebuiInput<Top = TokenRecord> {
+export interface WebuiInput {
   /**
-   * The loopback port the web UI listens on. A literal, or a callback over the workspace context
-   * `{ envs, tokens }`. Omitted: `STACKCTL_WEBUI_PORT` from the workspace's environment (its
-   * `.env` files and the shell). Without either, a session fails to start; other commands
-   * don't need it.
+   * The loopback port the web UI listens on. Omitted: `STACKCTL_WEBUI_PORT` from the workspace's
+   * environment (its `.env` files and the shell). Without either, a session fails to start;
+   * other commands don't need it.
    */
-  port?: number | ((ctx: ConfigContext<Top>) => number);
+  port?: number;
   /**
    * Origins besides the web UI's own that may embed it in an iframe, such as a dashboard's:
    * `['https://console.example.dev']`. None by default.
    */
   allowedOrigins?: string[];
 }
+
+/** What a `webui` callback receives: {@link ConfigContext} (the workspace's) and the profile. */
+export interface WebuiContext<T = TokenRecord> extends ConfigContext<T> {
+  /**
+   * The active profile: `development` unless `--profile` says otherwise, or any name you pass it.
+   */
+  profile: Profile;
+}
+
+/**
+ * The web UI for the session's profile: its options, `true` for the defaults, or `false` for
+ * none in this profile.
+ */
+export type WebuiResolver<T = TokenRecord> = (ctx: WebuiContext<T>) => WebuiInput | boolean;
 
 /**
  * `webui` after resolution. A port the config can't settle is not a load error: it fails only a
@@ -1228,9 +1242,11 @@ export type DefineConfigOptions<
   /**
    * Serve the session's terminal UI to browsers: each tab gets its own view of the session, drawn
    * by a terminal emulator in the page. A tab can do anything the terminal can but end the
-   * session. Present = enabled; `true` is `{}`. See {@link WebuiInput}.
+   * session. Present = enabled; `true` is `{}`. See {@link WebuiInput}. A callback decides per
+   * profile, over `{ profile, envs, tokens }`: `false` leaves it off, and a route to it then
+   * answers that it's off.
    */
-  webui?: true | WebuiInput<Top>;
+  webui?: true | WebuiInput | WebuiResolver<Top>;
   /**
    * Fixed control-API port; omit to let stackctl pick one (recorded in
    * `profiles/<profile>/running.json`). A fixed port serves the session of one profile at a time.
@@ -2332,17 +2348,22 @@ function isListenPort(value: unknown): value is number {
 }
 
 /**
- * `webui`, resolved over the workspace context. A port it can't settle is not an error here: it
- * becomes `portError`, so only a session, which serves the web UI, fails on it.
- * An `allowedOrigins` entry that isn't an origin fails the load, like any other value written
- * wrong.
+ * `webui`, resolved over the workspace context and the profile: `undefined` when its callback
+ * turns it off. A port it can't settle is not an error here: it becomes `portError`, so only a
+ * session, which serves the web UI, fails on it. A callback that throws or returns something
+ * else, or an `allowedOrigins` entry that isn't an origin, fails the load, like any other value
+ * written wrong.
  */
 function resolveWebui(
   block: NonNullable<v.InferOutput<typeof DefineConfigSchema>['webui']>,
-  ctx: () => ConfigContext,
+  ctx: () => WebuiContext,
   envFilesLoaded: () => string[],
-): ResolvedWebui {
-  const input = block === true ? {} : block;
+): ResolvedWebui | undefined {
+  const result = typeof block === 'function' ? webuiFromCallback(block, ctx()) : block;
+  if (result === false) {
+    return undefined;
+  }
+  const input = result === true ? {} : result;
   const allowedOrigins = (input.allowedOrigins ?? []).map((origin, i) => {
     let parsed: URL | null = null;
     try {
@@ -2360,9 +2381,23 @@ function resolveWebui(
   return { ...resolveWebuiPort(input.port, ctx, envFilesLoaded), allowedOrigins };
 }
 
+/** What a `webui` callback returns for `ctx`, checked: a throw or anything else fails the load. */
+function webuiFromCallback(
+  resolver: WebuiResolver,
+  ctx: WebuiContext,
+): v.InferOutput<typeof WebuiResultSchema> {
+  let value: unknown;
+  try {
+    value = resolver(ctx);
+  } catch (err) {
+    throw new Error(`webui: the callback threw: ${err instanceof Error ? err.message : String(err)}`, { cause: err }); // oxfmt-ignore
+  }
+  return parseAt(WebuiResultSchema, value, 'webui', `\n  (what the callback returned for profile ${ctx.profile})`); // oxfmt-ignore
+}
+
 /** The web UI's port, from `webui.port` or `STACKCTL_WEBUI_PORT`, or why it has none. */
 function resolveWebuiPort(
-  input: number | ((ctx: ConfigContext) => number) | undefined,
+  input: number | undefined,
   ctx: () => ConfigContext,
   envFilesLoaded: () => string[],
 ): { port: number; portError: null } | { port: null; portError: string } {
@@ -2370,25 +2405,11 @@ function resolveWebuiPort(
   const missing = (portError: string) => ({ port: null, portError });
   const envFiles = () => `\n  ${envFilesNote(envFilesLoaded())}`;
   const how = 'Set webui.port, or STACKCTL_WEBUI_PORT in an env file or the shell.';
-  if (typeof input === 'function') {
-    let value: unknown;
-    try {
-      value = input(ctx());
-    } catch (err) {
-      return missing(
-        `webui.port: callback threw: ${err instanceof Error ? err.message : String(err)}${envFiles()}`,
-      );
-    }
-    return isListenPort(value)
-      ? found(value)
-      : missing(
-          `webui.port: callback returned ${typeof value === 'string' ? JSON.stringify(value) : inspect(value, { depth: 1 })}, which is not a port (1-65535); check the env vars it reads${envFiles()}`,
-        );
-  }
   if (input !== undefined) {
+    // A port a callback read from an unset env var is NaN: say where to look.
     return isListenPort(input)
       ? found(input)
-      : missing(`webui.port ${String(input)} is not a port (1-65535)`);
+      : missing(`webui.port ${String(input)} is not a port (1-65535); check the env vars it is read from${envFiles()}`); // oxfmt-ignore
   }
   const value = ctx().envs.STACKCTL_WEBUI_PORT;
   if (value === undefined) {
@@ -3066,11 +3087,16 @@ export function defineConfig<
       throw new Error(`${field} is "${name}", but no service or infra service is named that`);
     }
   }
-  // The web UI sees the workspace context too; a port it can't settle fails only the session.
+  // The web UI sees the workspace context and the profile; a port it can't settle fails only the
+  // session. A callback that turns it off leaves its routes in place, answering that it is off.
   const webui =
     parsed.webui === undefined
       ? undefined
-      : resolveWebui(parsed.webui, workspaceBase, workspaceEnv.files);
+      : resolveWebui(
+          parsed.webui,
+          () => ({ ...workspaceBase(), profile: currentProfile() }),
+          workspaceEnv.files,
+        );
 
   const packages = parsedPackages.map((config) => {
     // Its `rootDir` is settled into `dir`, and its `command` resolved below.

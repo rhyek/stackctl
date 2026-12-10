@@ -116,7 +116,9 @@ describe('procReader', () => {
     expect(first.get('api')?.memory).toBe(70 * 1024);
     expect(first.has('gone')).toBe(false);
 
-    await new Promise((r) => setTimeout(r, 50));
+    // 0.05 s of CPU over about 100 ms: half a core, well clear of the bound a timer firing a
+    // little early would push it over.
+    await new Promise((r) => setTimeout(r, 100));
     writeProc(10, 1, 10, 105, 1000); // +0.05 s of CPU
     const cpu = reader.read(groups).get('web')!.cpu!;
     expect(cpu).toBeGreaterThan(0);

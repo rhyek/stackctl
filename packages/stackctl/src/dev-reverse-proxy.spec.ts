@@ -2217,6 +2217,22 @@ describe('routesFromConfig', () => {
     ]);
   });
 
+  test('a web UI its callback turns off in this profile is a disabled target', () => {
+    const config = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      webui: () => false,
+      reverseProxy: {
+        port: 4000,
+        publicAddress: { domain: ROOT, scheme: 'http', port: 4000 },
+        routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }],
+      },
+      services: { web: { port: 3000 } },
+    });
+    expect(routesFromConfig(config)).toEqual([
+      { subdomain: ['stackctl'], target: { kind: 'disabled', service: 'stackctl:webui' } },
+    ]);
+  });
+
   test('is empty without routes, or without a proxy block', () => {
     expect(
       routesFromConfig(defineConfig({ serviceDefaults: { rootDir: 'packages' }, reverseProxy: { port: 4000 }, services: { web: { port: 3000 } } })), // oxfmt-ignore
@@ -2247,6 +2263,21 @@ describe('routesFromConfig', () => {
       [`console.${ROOT}`]: 'infra service console (disabled)',
       '*/console/**': 'infra service console (disabled)',
     });
+  });
+
+  test('answers a web UI that is off in this profile with a 503 saying so', async () => {
+    const proxy = await proxyFor([
+      { subdomain: ['stackctl'], target: { kind: 'disabled', service: 'stackctl:webui' } },
+    ]);
+    proxy.markInfraReady();
+    const manager = stubManager({});
+    proxy.bindSession(manager);
+    const host = `stackctl.${ROOT}`;
+    const reply = await request(proxy.port, host, { path: '/' });
+    expect(reply.status).toBe(503);
+    expect(JSON.parse(reply.body)).toMatchObject({ error: 'the stackctl web UI is off in this profile', webui: true, status: 'disabled', host }); // oxfmt-ignore
+    await expect(upgrade(proxy.port, host)).rejects.toThrow('socket hang up');
+    expect(manager.logged[0]![0]).toEqual({ [host]: 'the stackctl web UI (disabled)' });
   });
 });
 

@@ -57,14 +57,17 @@ export type DevReverseProxyTarget = {
     }
 );
 
-/** A route to an infra service disabled in this profile: it has no port, and gets a 503 page. */
+/**
+ * A route to what this profile doesn't run, an infra service its `enabled` turns off or a web UI
+ * its `webui` callback does: it has no port, and gets a 503 page.
+ */
 export interface DevReverseProxyDisabledTarget {
   kind: 'disabled';
-  /** The infra service, by name. */
+  /** What it names, as `routes` writes it: the infra service, or `stackctl:webui`. */
   service: string;
 }
 
-/** What a route entry names: a target the proxy forwards to, or a disabled infra service. */
+/** What a route entry names: a target the proxy forwards to, or one this profile doesn't run. */
 export type DevReverseProxyEntryTarget = DevReverseProxyTarget | DevReverseProxyDisabledTarget;
 
 /**
@@ -109,7 +112,7 @@ export function globMatcher(glob: string): (pathname: string) => boolean {
 
 /** How a page names a route's target: `api`, `infra service mail`. */
 function describeTarget(route: DevReverseProxyEntryTarget): string {
-  if (route.kind === 'webui') {
+  if (route.kind === 'webui' || (route.kind === 'disabled' && route.service === WEBUI_ROUTE)) {
     return 'the stackctl web UI';
   }
   return route.kind === 'package' ? route.package : `infra service ${route.service}`;
@@ -305,8 +308,11 @@ export function routesFromConfig(config: Config<string>): DevReverseProxyEntry[]
   const infra = new Map(infraServicesOf(config).map(({ name, service }) => [name, service]));
   const targetOf = (name: string): DevReverseProxyEntryTarget => {
     if (name === WEBUI_ROUTE) {
+      // Off in this profile: the config loads only when `webui` is set, so its callback said so.
       // A port that didn't resolve fails the session's start before anything is routed to it.
-      return { kind: 'webui', port: config.webui?.port ?? 0 };
+      return config.webui === undefined
+        ? { kind: 'disabled', service: name }
+        : { kind: 'webui', port: config.webui.port ?? 0 };
     }
     const pkg = services[name];
     if (pkg !== undefined) {
@@ -557,8 +563,20 @@ export async function startDevReverseProxy(opts: {
     });
   };
 
-  /** The 503 for an infra service a route names that this profile doesn't run. */
+  /** The 503 for an infra service, or the web UI, a route names that this profile doesn't run. */
   const disabled = (req: ProxyRequest, res: ProxyResponse, host: string, service: string) => {
+    if (service === WEBUI_ROUTE) {
+      sendProblem(req, res, {
+        status: 503,
+        title: 'the stackctl web UI is off in this profile',
+        detail: { webui: true, status: 'disabled', host, hint: '`webui` returns false in this profile' }, // oxfmt-ignore
+        paragraphs: [
+          `<code>${escapeHtml(host)}</code> routes to the stackctl web UI, which the config's <code>webui</code> turns off in this profile.`,
+        ],
+        headers: {},
+      });
+      return;
+    }
     sendProblem(req, res, {
       status: 503,
       title: `infra service ${service} is disabled`,

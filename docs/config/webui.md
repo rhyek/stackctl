@@ -34,11 +34,11 @@ you watch a session that has no terminal.
 
 | Option           | Default                 | What it is                                              |
 | ---------------- | ----------------------- | ------------------------------------------------------- |
-| `port`           | `STACKCTL_WEBUI_PORT`   | Where it listens, on `127.0.0.1`. A number or a callback over `{ envs, tokens }`. |
+| `port`           | `STACKCTL_WEBUI_PORT`   | Where it listens, on `127.0.0.1`.                       |
 | `allowedOrigins` | none                    | Other origins that may [embed it](#embedding-it-in-another-page). |
 
 `webui: true` is `webui: {}`. The block's presence enables it: remove it to turn the web UI
-off.
+off, or turn it off in some profiles with [a callback](#per-profile).
 
 - **Without `port`**, it listens on `STACKCTL_WEBUI_PORT`, from your `.env` files or the
   shell. A shell value wins over a file's, so `STACKCTL_WEBUI_PORT=4199 sctl` moves it for
@@ -49,6 +49,21 @@ off.
   `stackctl exec`, `run` and the other commands don't need it.
 - **When the session ends**, an open tab says so and keeps trying: the next session on the
   same port shows up in it.
+
+## Per profile
+
+`webui` can be a callback over `{ profile, envs, tokens }`, the workspace's
+[environment](../guide/env.md) for the session's profile. It returns the options, `true`, or
+`false` for no web UI in that profile:
+
+```ts
+webui: ({ profile, envs }) =>
+  profile === 'preview' ? { port: Number(envs.PREVIEW_UI_PORT) } : false,
+```
+
+- **A route to the web UI stays valid** in a profile where it is off: the proxy answers it
+  with a page saying so.
+- **A callback that throws**, or returns anything else, fails the config's load.
 
 ## Through the reverse proxy
 

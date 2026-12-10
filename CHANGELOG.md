@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.1
+
+### Features
+
+- **`webui` can be a callback over `{ profile, envs, tokens }`**, returning `false` to leave the
+  web UI off in a profile. See [docs/config/webui.md](docs/config/webui.md#per-profile).
+
+### Breaking changes
+
+- **`webui.port` takes only a number.** Move a port callback up to `webui` itself:
+  `webui: ({ envs }) => ({ port: Number(envs.UI_PORT) })`.
+
 ## 0.15.0
 
 ### Features
