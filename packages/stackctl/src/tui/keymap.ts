@@ -73,6 +73,11 @@ export interface KeyContext {
   menu: { customSelected: boolean; customText: string; appServices: number } | null;
   /** Whether this screen may end the session: `false` in a web UI tab, which has no quit key. */
   canQuit: boolean;
+  /**
+   * Whether the focused entry has a commands menu: an app service with a command found for it,
+   * or on a screen that takes a typed one.
+   */
+  hasCommands: boolean;
 }
 
 /** The modifier and named-key flags of a key press; Ink's `Key` satisfies it. */
@@ -274,7 +279,7 @@ export const KEY_TABLE: readonly KeyBinding[] = [
   },
   {
     mode: 'normal',
-    when: app,
+    when: (ctx) => app(ctx) && ctx.hasCommands,
     key: { char: 'm' },
     hint: { key: 'm', label: 'commands', group: 1 },
     action: { type: 'open-commands' },

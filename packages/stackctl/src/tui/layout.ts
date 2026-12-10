@@ -29,7 +29,7 @@ import {
   rowWidth,
   width,
 } from './text-cells';
-import { type UiContext, type UiState, focusIndex, keyContext } from './ui-state';
+import { type UiContext, type UiState, focusIndex, keyContext, menuRowsOf } from './ui-state';
 
 export type { Segment } from './text-cells';
 
@@ -72,6 +72,8 @@ export interface FooterOptions {
   commands?: Readonly<Record<string, readonly string[]>>;
   /** Whether the screen may end the session; it may when left out. A web UI tab can't. */
   canQuit?: boolean;
+  /** Whether the commands menu takes a typed command; it does when left out. A web UI tab's doesn't. */
+  canTypeCommand?: boolean;
 }
 
 export interface MenuLayout {
@@ -90,7 +92,7 @@ export interface MenuLayout {
 }
 
 export interface MenuOptions {
-  /** The menu's scripts, by app service; the custom row always follows them. */
+  /** The menu's scripts, by app service; the custom row follows them where there is one. */
   commands: Readonly<Record<string, readonly string[]>>;
   /** The footer layout's `rects`, which place the box under the focused entry. */
   rects: readonly ItemRect[];
@@ -98,6 +100,8 @@ export interface MenuOptions {
   maxRows?: number;
   /** Whether the screen may end the session; it may when left out. A web UI tab can't. */
   canQuit?: boolean;
+  /** Whether the menu has the custom row, for a typed command; it does when left out. */
+  canTypeCommand?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -611,17 +615,17 @@ function clipTarget(t: Target, cols: number): Target[] {
 function uiContext(
   snapshot: SessionSnapshot,
   entries: Entry[],
-  commands: UiContext['commands'] = {},
-  canQuit = true,
+  opts: { commands?: UiContext['commands'] } & Pick<UiContext, 'canQuit' | 'canTypeCommand'>,
 ): UiContext {
   return {
     phase: snapshot.phase,
     entries,
     rects: [],
-    commands,
+    commands: opts.commands ?? {},
     hasSelection: false,
     hasStickyToast: false,
-    canQuit,
+    canQuit: opts.canQuit ?? true,
+    canTypeCommand: opts.canTypeCommand ?? true,
   };
 }
 
@@ -637,7 +641,7 @@ export function footerLayout(
   opts: FooterOptions = {},
 ): FooterLayout {
   const entries = entriesOf(snapshot);
-  const ctx = uiContext(snapshot, entries, opts.commands, opts.canQuit);
+  const ctx = uiContext(snapshot, entries, opts);
   const focusAt = focusIndex(ui, ctx);
   const kc = keyContext(ui, ctx);
 
@@ -691,16 +695,18 @@ export function menuLayout(
   opts: MenuOptions,
 ): MenuLayout | null {
   const entries = entriesOf(snapshot);
-  const ctx = uiContext(snapshot, entries, opts.commands, opts.canQuit);
+  const ctx = uiContext(snapshot, entries, opts);
   const at = focusIndex(ui, ctx);
   const kc = keyContext(ui, ctx);
   if (ui.mode !== 'commands' || !ui.menu || at === null || kc.focused?.kind !== 'app') {
     return null;
   }
   const service = kc.focused.name;
-  const scripts = opts.commands[service] ?? [];
+  const { scripts, customRow, total } = menuRowsOf(ctx, service);
+  if (total === 0) {
+    return null;
+  }
   const { selected, custom } = ui.menu;
-  const customRow = scripts.length;
   const hints = layoutHints(hintsFor(kc, 'menu'), cols - 4, {
     indent: 0,
     gap: 2,
@@ -738,8 +744,9 @@ export function menuLayout(
   // never resizes the box; only typing past it does.
   const content = Math.max(
     ...scripts.map((s) => width(`❯ ${s}`)),
-    rowWidth([{ text: '❯ $ ▏' }, { text: CUSTOM_PLACEHOLDER }]),
-    rowWidth(item(customRow, Infinity)),
+    ...(customRow === null
+      ? []
+      : [rowWidth([{ text: '❯ $ ▏' }, { text: CUSTOM_PLACEHOLDER }]), rowWidth(item(customRow, Infinity))]), // oxfmt-ignore
     ...hints.rows.map(rowWidth),
   );
   const boxWidth = Math.min(cols, Math.max(content + 4, rowWidth(title) + 3));
@@ -749,7 +756,6 @@ export function menuLayout(
   // The list scrolls inside the box when it can't fit, keeping the highlight in view. On a screen
   // too short for the borders, a row and the hints, the hints go (their keys still work). Below
   // 3 rows the box is taller than the room above the footer, and the screen clips its top.
-  const total = customRow + 1;
   const maxRows = opts.maxRows ?? Infinity;
   const hintRows = maxRows >= 3 + hints.rows.length ? hints.rows : [];
   const visible = Math.max(1, Math.min(total, maxRows - 2 - hintRows.length));

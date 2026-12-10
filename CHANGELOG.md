@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.2
+
+### Features
+
+- **A web UI tab's commands menu lists a service's scripts only**, with no custom shell command.
+  See [docs/config/webui.md](docs/config/webui.md).
+
 ## 0.15.1
 
 ### Features

@@ -44,6 +44,7 @@ function ctx(over: Partial<KeyContext> = {}): KeyContext {
     filter: '',
     menu: null,
     canQuit: true,
+    hasCommands: true,
     ...over,
   };
 }
@@ -81,7 +82,9 @@ function allContexts(): KeyContext[] {
         for (const filter of ['', 'error api']) {
           for (const menu of mode === 'commands' ? menus : [null]) {
             for (const canQuit of [true, false]) {
-              out.push({ mode, phase, focused, filter, menu, canQuit });
+              for (const hasCommands of [true, false]) {
+                out.push({ mode, phase, focused, filter, menu, canQuit, hasCommands });
+              }
             }
           }
         }
@@ -292,6 +295,12 @@ describe('the keys row', () => {
     expect(keysRow(hintsFor(ctx({ canQuit: false, focused: appFocused() })))).toBe(
       '  ← → select  r restart  s stop  m commands  │  / filter  c clear',
     );
+  });
+
+  test('with nothing to run on the focused service, m is no key and has no hint', () => {
+    const none = ctx({ canQuit: false, focused: appFocused(), hasCommands: false });
+    expect(resolveKey(none, 'm', {})).toBeNull();
+    expect(keysRow(hintsFor(none))).toBe('  ← → select  r restart  s stop  │  / filter  c clear');
   });
 
   test('t is no key, in any state', () => {

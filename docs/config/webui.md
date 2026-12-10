@@ -20,13 +20,14 @@ STACKCTL_WEBUI_PORT=4100
 ```
 
 Each browser tab gets its own view of the session: its own scroll, filter and size. A tab can
-do anything the terminal can (start, stop and restart services, run commands, filter, copy)
-except end the session: it has no quit key. A headless session serves it too, so it is how
-you watch a session that has no terminal.
+do what the terminal can (start, stop and restart services, run their scripts, filter, copy)
+but two things: it has no quit key, and its [commands menu](../guide/terminal-ui.md) lists a
+service's scripts only, with no custom shell command. A headless session serves it too, so it
+is how you watch a session that has no terminal.
 
 > [!WARNING]
 > The web UI has no login. Whoever reaches it can stop and restart your services and run
-> commands in them. It listens on `127.0.0.1` only; anything that makes it reachable from
+> their scripts. It listens on `127.0.0.1` only; anything that makes it reachable from
 > other machines, such as a [reverse proxy](#through-the-reverse-proxy) behind a public
 > domain, makes it reachable to them too. Put your own access control in front.
 

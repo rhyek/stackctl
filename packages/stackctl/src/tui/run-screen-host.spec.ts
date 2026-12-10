@@ -54,7 +54,7 @@ function snapshot(phase: SessionSnapshot['phase'] = 'running'): SessionSnapshot 
 let files = 0;
 
 /** A session double over a real log: what the run screen reads and calls. */
-function fakeSession() {
+function fakeSession(commands: Record<string, string[]> = {}) {
   const listeners = new Set<() => void>();
   let current = snapshot();
   let resolveClosed!: (code: number) => void;
@@ -74,7 +74,7 @@ function fakeSession() {
   logs.addLabels(['api', 'web']);
   const fake = {
     logs,
-    commands: {},
+    commands,
     hardKilled: false,
     closed: new Promise<number>((resolve) => (resolveClosed = resolve)),
     getSnapshot: () => current,
@@ -154,6 +154,28 @@ test('a web host ignores Ctrl+C and draws no quit hint', async () => {
   await settle();
   expect(t.fake.requestQuit).not.toHaveBeenCalled();
   expect(t.fake.shutdown).not.toHaveBeenCalled();
+});
+
+test("a web host's commands menu runs only the commands found; the terminal's takes a typed one", async () => {
+  for (const host of ['web', 'terminal'] as const) {
+    const t = fakeSession({ api: ['build'] });
+    const view = mount(t.session, host);
+    await settle();
+    view.tab.input('m');
+    await settle();
+    expect(view.screen(), host).toContain('build');
+    expect(view.screen().includes('custom command'), host).toBe(host === 'terminal');
+  }
+});
+
+test('a web host offers no commands menu on a service with no commands found', async () => {
+  const t = fakeSession({ web: ['build'] });
+  const view = mount(t.session, 'web');
+  await settle();
+  expect(view.screen()).not.toContain('m commands');
+  view.tab.input('m');
+  await settle();
+  expect(view.screen()).not.toContain('api · run');
 });
 
 test('a web host copies via OSC 52 only', async () => {

@@ -75,6 +75,11 @@ export interface UiContext {
   hasStickyToast: boolean;
   /** Whether this screen may end the session; it may unless this says `false` (a web UI tab). */
   canQuit?: boolean;
+  /**
+   * Whether the commands menu takes a typed command; it does unless this says `false` (a web UI
+   * tab, which runs only the commands found for a service).
+   */
+  canTypeCommand?: boolean;
 }
 
 export type UiEvent =
@@ -132,8 +137,17 @@ export function focusedEntry(state: UiState, ctx: UiContext): Entry | null {
   return at === null ? null : ctx.entries[at]!;
 }
 
-function scriptsOf(ctx: UiContext, service: string): readonly string[] {
-  return ctx.commands[service] ?? [];
+/**
+ * The commands menu's rows for `service`: its scripts, then the custom row, at `customRow`, on a
+ * screen that takes a typed command (`null` on one that doesn't, a web UI tab).
+ */
+export function menuRowsOf(
+  ctx: Pick<UiContext, 'commands' | 'canTypeCommand'>,
+  service: string,
+): { scripts: readonly string[]; customRow: number | null; total: number } {
+  const scripts = ctx.commands[service] ?? [];
+  const customRow = ctx.canTypeCommand === false ? null : scripts.length;
+  return { scripts, customRow, total: scripts.length + (customRow === null ? 0 : 1) };
 }
 
 /** What the key table reads for this state. */
@@ -144,10 +158,11 @@ export function keyContext(state: UiState, ctx: UiContext): KeyContext {
     state,
     ctx.phase === 'starting' ? { ...ctx, phase: 'running' } : ctx,
   );
+  const rows = focused && menuRowsOf(ctx, focused.name);
   const menu =
-    state.mode === 'commands' && state.menu && focused
+    state.mode === 'commands' && state.menu && rows
       ? {
-          customSelected: state.menu.selected === scriptsOf(ctx, focused.name).length,
+          customSelected: state.menu.selected === rows.customRow,
           customText: state.menu.custom,
           appServices: ctx.entries.filter((e) => e.kind === 'app').length,
         }
@@ -159,6 +174,7 @@ export function keyContext(state: UiState, ctx: UiContext): KeyContext {
     filter: state.filter,
     menu,
     canQuit: ctx.canQuit ?? true,
+    hasCommands: focused?.kind === 'app' && rows!.total > 0,
   };
 }
 
@@ -368,7 +384,7 @@ function apply(d: Draft, action: Action, at: number, ctx: UiContext): void {
       resetInfra(d, action, at, ctx);
       return;
     case 'open-commands':
-      if (focused?.kind === 'app') {
+      if (focused?.kind === 'app' && menuRowsOf(ctx, focused.name).total > 0) {
         d.set({ mode: 'commands', menu: { selected: 0, custom: '' } });
       }
       return;
@@ -449,16 +465,12 @@ function applyMenu(
   service: string,
   ctx: UiContext,
 ): void {
-  const scripts = scriptsOf(ctx, service);
-  const customRow = scripts.length;
+  const { scripts, customRow, total } = menuRowsOf(ctx, service);
   switch (action.type) {
     case 'menu-move':
-      d.set({
-        menu: {
-          ...menu,
-          selected: (menu.selected + action.delta + customRow + 1) % (customRow + 1),
-        },
-      });
+      if (total > 0) {
+        d.set({ menu: { ...menu, selected: (menu.selected + action.delta + total) % total } });
+      }
       return;
     case 'menu-service': {
       const apps = ctx.entries.filter((e) => e.kind === 'app');
@@ -472,7 +484,7 @@ function applyMenu(
     }
     case 'run-command': {
       const row = action.row ?? menu.selected;
-      if (row < customRow) {
+      if (row < scripts.length) {
         d.effects.push({ type: 'run-script', service, script: scripts[row]! });
       } else if (row === customRow) {
         const command = menu.custom.trim();
@@ -486,7 +498,9 @@ function applyMenu(
       return;
     }
     case 'custom-command':
-      d.set({ menu: { ...menu, selected: customRow } });
+      if (customRow !== null) {
+        d.set({ menu: { ...menu, selected: customRow } });
+      }
       return;
     case 'custom-input':
       if (menu.selected === customRow) {
