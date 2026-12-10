@@ -307,8 +307,9 @@ test('closing tells each tab the session ended, and refuses a socket opened afte
   // Only output comes down the socket: the close code says why it ended.
   expect(a.tab.texts).toEqual([]);
   const late = connect();
-  // Refused while it says goodbye to the tabs, and not there at all once it has.
-  await expect(late.opened).rejects.toThrow(/HTTP 503|ECONNREFUSED/);
+  // Refused while it says goodbye to the tabs, cut off as it drops its connections, and not
+  // there at all once it has: which one depends on timing, and none of them opens.
+  await expect(late.opened).rejects.toThrow(/HTTP 503|ECONNRESET|ECONNREFUSED/);
   await closing;
 });
 
