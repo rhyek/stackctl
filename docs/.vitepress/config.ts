@@ -159,6 +159,7 @@ export default defineConfig({
           { text: 'Logs', link: '/config/logs' },
           { text: 'Infra', link: '/config/infra' },
           { text: 'Reverse proxy', link: '/config/reverse-proxy' },
+          { text: 'Web UI', link: '/config/webui' },
           { text: 'URLs and origins', link: '/config/urls' },
         ],
       },

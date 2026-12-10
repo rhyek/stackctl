@@ -34,16 +34,28 @@ import type { RenderAppOptions } from './tui/App';
  * which this loads dynamically; keep it that way.
  */
 export async function renderAppInProduction(options: RenderAppOptions): Promise<void> {
+  const { renderApp } = await importInkInProduction(() => import('./tui/App'));
+  renderApp(options);
+}
+
+/**
+ * Loads what `load` imports (React and Ink, with what renders on them) as
+ * {@link renderAppInProduction} does: React in its production build, and Ink's lean compositor
+ * in place before the first frame. Rendering may come any time after: React chose its build as it
+ * loaded. The web UI's tabs load this way too: a headless session has no terminal UI to have
+ * loaded React first.
+ */
+export async function importInkInProduction<T>(load: () => Promise<T>): Promise<T> {
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   try {
-    const { renderApp } = await import('./tui/App');
+    const loaded = await load();
     // Before the first frame. Should Ink's modules not be where the port expects them, Ink keeps
     // its own compositor: the frames are the same, only heavier to draw.
     const { installLeanInkOutput } = await import('./ink-output');
     const installed = await installLeanInkOutput().catch(() => false);
-    debugLog(`renderAppInProduction: lean Ink compositor installed=${installed}`);
-    renderApp(options);
+    debugLog(`importInkInProduction: lean Ink compositor installed=${installed}`);
+    return loaded;
   } finally {
     if (previous === undefined) {
       delete process.env.NODE_ENV;

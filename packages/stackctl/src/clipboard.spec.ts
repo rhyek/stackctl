@@ -48,6 +48,33 @@ describe('copyToClipboard', () => {
     copyToClipboard('', (data) => writes.push(data));
     expect(writes).toEqual([]);
   });
+
+  test('without native, says whether it could copy: a payload over the limit is not sent', () => {
+    const writes: string[] = [];
+    const write = (data: string) => writes.push(data);
+    expect(copyToClipboard('hello', write, { native: false, maxBase64: 8 })).toBe(true);
+    expect(writes).toHaveLength(1);
+    expect(copyToClipboard('x'.repeat(100), write, { native: false, maxBase64: 8 })).toBe(false);
+    expect(writes).toHaveLength(1);
+  });
+
+  test('without native, writes the OSC 52 sequence at once, even locally', () => {
+    const prev = { tty: process.env.SSH_TTY, connection: process.env.SSH_CONNECTION };
+    delete process.env.SSH_TTY;
+    delete process.env.SSH_CONNECTION;
+    try {
+      const writes: string[] = [];
+      copyToClipboard('hello', (data) => writes.push(data), { native: false });
+      expect(writes).toEqual([osc52('hello')]);
+    } finally {
+      if (prev.tty !== undefined) {
+        process.env.SSH_TTY = prev.tty;
+      }
+      if (prev.connection !== undefined) {
+        process.env.SSH_CONNECTION = prev.connection;
+      }
+    }
+  });
 });
 
 describe('copyViaNativeCommand', () => {

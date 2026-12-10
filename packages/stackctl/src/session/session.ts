@@ -54,6 +54,7 @@ import {
 import { createServiceHooks } from '../lifecycle/service-hooks';
 import type { ServiceCallbacks } from '../lifecycle/service-types';
 import { isProcessAlive } from '../process-info';
+import { importInkInProduction } from '../render-app-production';
 import { pickRandomPort, readRunning, sessionId, updateRunning } from '../running';
 import { definesDevScript } from '../scripts';
 import { planSelection } from '../selection-plan';
@@ -71,6 +72,7 @@ import { installShutdownSignals } from '../signals';
 import { readOwnVersion } from '../skill';
 import type { StackMessage } from '../stack';
 import { bounded } from '../util';
+import type { WebuiServer, startWebuiServer } from '../webui/server';
 import { type GitBranchWatch, readGitBranch, followGitBranch } from './git-branch';
 import { LogStore } from './log-store';
 import { Readiness, probeHealthcheck } from './readiness';
@@ -151,6 +153,8 @@ export interface SessionSeams {
   /** `controlPort` reads the control API's port, the one it ends up bound to once it is. */
   startProxy?: (controlPort: () => number) => Promise<DevReverseProxyServer | null>;
   startControlServer?: (opts: Parameters<typeof startControlServer>[0]) => Promise<ControlServer>;
+  /** Starts the web UI; the real one, loaded only when the config has `webui`, unless given. */
+  startWebui?: (opts: Parameters<typeof startWebuiServer>[0]) => Promise<WebuiServer>;
   /**
    * What the real infra step runs Docker with (and finds the session for `control` with), when
    * {@link runInfra} isn't given; the real ones unless given.
@@ -337,6 +341,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
   private pendingStep: Promise<unknown> = Promise.resolve();
   private proxy: DevReverseProxyServer | null = null;
   private server: ControlServer | null = null;
+  private webui: WebuiServer | null = null;
   private infraControl: InfraControl | null = null;
   /** Infra services as the infra step reports them, until the infra control takes over. */
   private readonly infraStartup = new Map<
@@ -563,6 +568,33 @@ export class Session implements ControlManager, DevReverseProxyManager {
         // Its port was taken before the bind: clients find the session by the one it bound.
         updateRunning(getWorkspaceDir(), { port: server.port });
       }
+      // The web UI, once the port is this session's: a tab is a view of it from the first frame.
+      const webui = getLoadedConfig()?.webui;
+      if (webui) {
+        const startWebui =
+          this.seams.startWebui ??
+          // Its tabs render the run screen: React and Ink load as the terminal UI's do.
+          (async (o) =>
+            (await importInkInProduction(() => import('../webui/server'))).startWebuiServer(o));
+        await this.step(
+          Promise.resolve()
+            .then(() => {
+              if (webui.port === null) {
+                throw new Error(webui.portError);
+              }
+              return startWebui({
+                port: webui.port,
+                session: this,
+                allowedOrigins: webui.allowedOrigins,
+                domains: getLoadedConfig()?.reverseProxy?.publicAddress.domains ?? [],
+              });
+            })
+            .then((started) => (this.webui = started)),
+        );
+        if (this.closing) {
+          return;
+        }
+      }
       if (this.forked) {
         const message: StackMessage = {
           type: 'started',
@@ -707,6 +739,11 @@ export class Session implements ControlManager, DevReverseProxyManager {
 
     // What a startup step under way produces is closed below; its own deadlines bound the wait.
     await this.pendingStep;
+    if (this.webui) {
+      // Before the proxy, which may carry its tabs: they are told the session ended, and keep
+      // trying, for the next one.
+      await bounded(this.webui.close(), CLOSE_STEP_MS);
+    }
     if (this.proxy) {
       await bounded(this.proxy.close(), CLOSE_STEP_MS);
     }
@@ -1031,16 +1068,6 @@ export class Session implements ControlManager, DevReverseProxyManager {
     const result = await this.supervisor.runOneOff(name, command);
     entry.end({ ok: result?.exitCode === 0, exitCode: result?.exitCode ?? null, signal: result?.signal ?? null }); // oxfmt-ignore
     return result;
-  }
-
-  /** Drops every buffered line, the hidden ones included. The logfile is untouched. */
-  clearLog(): void {
-    this.logs.clear();
-  }
-
-  /** Shows only the lines matching every term of `text`; an empty `text` shows every line. */
-  applyFilter(text: string): void {
-    this.logs.applyFilter(text.trim() === '' ? null : { text });
   }
 
   // DevReverseProxyManager

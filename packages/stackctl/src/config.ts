@@ -898,9 +898,10 @@ export interface ReverseProxyPathsRoute<N extends string = string> {
    * matches wins, in the order written; `/docs/**` matches `/docs`, `/docs/` and `/docs/a/b`, not
    * `/docsite`. A path that no glob matches gets a 404 page: the request never goes on to a later
    * entry. The query string is not part of the match, and the path reaches the service unchanged.
-   * Each service named needs a `port`. A service named here gets no public origin from it.
+   * Each service named needs a `port`. A service named here gets no public origin from it. The
+   * web UI is served only at the root of a host, so it takes a `service` entry, never a path.
    */
-  paths: Record<`/${string}`, N>;
+  paths: Record<`/${string}`, Exclude<N, typeof WEBUI_ROUTE>>;
   /** An entry gives `service` or `paths`, never both. */
   service?: never;
 }
@@ -1042,6 +1043,48 @@ export interface PublicAddress {
 /** `reverseProxy.tls`: off, self-signed certificates (`true`), or a key and certificate of yours. */
 export type ReverseProxyTls = boolean | { key: string; cert: string };
 
+/** The name a `reverseProxy.routes` entry gives the session's web UI, when `webui` is set. */
+export const WEBUI_ROUTE = 'stackctl:webui';
+
+/**
+ * The session's web UI, as written: the session serves its terminal UI to browsers, one view per
+ * tab, on `port` (loopback only). `true` is `{}`.
+ */
+export interface WebuiInput<Top = TokenRecord> {
+  /**
+   * The loopback port the web UI listens on. A literal, or a callback over the workspace context
+   * `{ envs, tokens }`. Omitted: `STACKCTL_WEBUI_PORT` from the workspace's environment (its
+   * `.env` files and the shell). Without either, a session fails to start; other commands
+   * don't need it.
+   */
+  port?: number | ((ctx: ConfigContext<Top>) => number);
+  /**
+   * Origins besides the web UI's own that may embed it in an iframe, such as a dashboard's:
+   * `['https://console.example.dev']`. None by default.
+   */
+  allowedOrigins?: string[];
+}
+
+/**
+ * `webui` after resolution. A port the config can't settle is not a load error: it fails only a
+ * session, which serves the web UI, with `portError`.
+ */
+export type ResolvedWebui = {
+  /** The origins besides its own that may embed it. */
+  allowedOrigins: string[];
+} & (
+  | {
+      /** The loopback port it listens on. */
+      port: number;
+      portError: null;
+    }
+  | {
+      port: null;
+      /** Why it has no port: what a session fails to start with. */
+      portError: string;
+    }
+);
+
 /** `reverseProxy.publicAddress` after resolution: the callback invoked, the defaults filled in. */
 export interface ResolvedPublicAddress {
   /** The canonical domain: the first entry when the config gives an array. Public origins use it. */
@@ -1179,7 +1222,15 @@ export type DefineConfigOptions<
   DK extends keyof ServiceDefaultsInput = never,
   // The infra services' names, which `reverseProxy.routes` may name beside the services'.
   I extends string = string,
+  // Other names `reverseProxy.routes` may name: the web UI's, when `webui` is set.
+  R extends string = never,
 > = {
+  /**
+   * Serve the session's terminal UI to browsers: each tab gets its own view of the session, drawn
+   * by a terminal emulator in the page. A tab can do anything the terminal can but end the
+   * session. Present = enabled; `true` is `{}`. See {@link WebuiInput}.
+   */
+  webui?: true | WebuiInput<Top>;
   /**
    * Fixed control-API port; omit to let stackctl pick one (recorded in
    * `profiles/<profile>/running.json`). A fixed port serves the session of one profile at a time.
@@ -1239,7 +1290,7 @@ export type DefineConfigOptions<
    * its `routes` list says. Its `publicAddress` is also where a routed service's public origin
    * comes from. Present = enabled; there is no `enabled` flag. See {@link ReverseProxyInput}.
    */
-  reverseProxy?: ReverseProxyInput<Top, K | I>;
+  reverseProxy?: ReverseProxyInput<Top, K | I | R>;
   /**
    * Your application services, **keyed by service name**. The key is the service's name —
    * what `-s` takes, what `deps` reference, and what `dir` defaults from
@@ -1371,6 +1422,8 @@ export interface Config<
   urls?: UrlEntry[];
   /** The dev reverse proxy, resolved, or `undefined` when the config declares none. */
   reverseProxy?: ResolvedReverseProxy;
+  /** The session's web UI, resolved, or `undefined` when the config declares none. */
+  webui?: ResolvedWebui;
   /** The infra providers, resolved, or `undefined` when the config declares none. */
   infra?: ResolvedInfra<I>;
   /** The dev session's callbacks, as written, or `undefined` when the config declares none. */
@@ -2273,6 +2326,84 @@ function resolveReverseProxy(
   return resolved;
 }
 
+/** A TCP port a server can listen on. */
+function isListenPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
+/**
+ * `webui`, resolved over the workspace context. A port it can't settle is not an error here: it
+ * becomes `portError`, so only a session, which serves the web UI, fails on it.
+ * An `allowedOrigins` entry that isn't an origin fails the load, like any other value written
+ * wrong.
+ */
+function resolveWebui(
+  block: NonNullable<v.InferOutput<typeof DefineConfigSchema>['webui']>,
+  ctx: () => ConfigContext,
+  envFilesLoaded: () => string[],
+): ResolvedWebui {
+  const input = block === true ? {} : block;
+  const allowedOrigins = (input.allowedOrigins ?? []).map((origin, i) => {
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      /* not a URL */
+    }
+    if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.origin !== origin) {
+      throw new Error(
+        `webui.allowedOrigins[${String(i)}] ${JSON.stringify(origin)} is not an origin: write it as scheme://host[:port], like https://console.example.dev`,
+      );
+    }
+    return origin;
+  });
+  return { ...resolveWebuiPort(input.port, ctx, envFilesLoaded), allowedOrigins };
+}
+
+/** The web UI's port, from `webui.port` or `STACKCTL_WEBUI_PORT`, or why it has none. */
+function resolveWebuiPort(
+  input: number | ((ctx: ConfigContext) => number) | undefined,
+  ctx: () => ConfigContext,
+  envFilesLoaded: () => string[],
+): { port: number; portError: null } | { port: null; portError: string } {
+  const found = (port: number) => ({ port, portError: null });
+  const missing = (portError: string) => ({ port: null, portError });
+  const envFiles = () => `\n  ${envFilesNote(envFilesLoaded())}`;
+  const how = 'Set webui.port, or STACKCTL_WEBUI_PORT in an env file or the shell.';
+  if (typeof input === 'function') {
+    let value: unknown;
+    try {
+      value = input(ctx());
+    } catch (err) {
+      return missing(
+        `webui.port: callback threw: ${err instanceof Error ? err.message : String(err)}${envFiles()}`,
+      );
+    }
+    return isListenPort(value)
+      ? found(value)
+      : missing(
+          `webui.port: callback returned ${typeof value === 'string' ? JSON.stringify(value) : inspect(value, { depth: 1 })}, which is not a port (1-65535); check the env vars it reads${envFiles()}`,
+        );
+  }
+  if (input !== undefined) {
+    return isListenPort(input)
+      ? found(input)
+      : missing(`webui.port ${String(input)} is not a port (1-65535)`);
+  }
+  const value = ctx().envs.STACKCTL_WEBUI_PORT;
+  if (value === undefined) {
+    return missing(
+      `webui.port is not set, and neither is STACKCTL_WEBUI_PORT. ${how}${envFiles()}`,
+    );
+  }
+  const number = value.trim() === '' ? NaN : Number(value);
+  return isListenPort(number)
+    ? found(number)
+    : missing(
+        `STACKCTL_WEBUI_PORT is ${JSON.stringify(value)}, which is not a port (1-65535). ${how}${envFiles()}`,
+      );
+}
+
 /**
  * The public address when the config gives none: the proxy itself, at `localhost` — `https` when
  * it does TLS, on its own port.
@@ -2567,6 +2698,36 @@ function validateReverseProxy(
 }
 
 /**
+ * `webui`, without its port if something else in the config listens there: the session then fails
+ * to start saying whose port it is, as for any port it can't use.
+ */
+function claimWebuiPort(
+  webui: ResolvedWebui,
+  packages: AnyServiceConfig[],
+  services: InfraServiceEntry[],
+  proxyPort: number | undefined,
+  apiPort: number | undefined,
+): ResolvedWebui {
+  const port = webui.port;
+  if (port === null) {
+    return webui;
+  }
+  const owner =
+    packages.find((pkg) => pkg.port === port)?.name ??
+    services
+      .filter(({ service }) => service.port === port)
+      .map(({ name }) => `infra service "${name}"`)[0] ??
+    (proxyPort === port ? 'the reverse proxy' : apiPort === port ? 'the control API' : null);
+  return owner === null
+    ? webui
+    : {
+        port: null,
+        portError: `webui.port ${String(port)} is also ${owner}'s port: the web UI can't listen where it does. Give one of them a different port.`,
+        allowedOrigins: webui.allowedOrigins,
+      };
+}
+
+/**
  * Checks the services' and infra services' `port`, with or without a dev reverse proxy: a port on
  * the host is one nothing else in the config may claim — two listening there shadow each other.
  */
@@ -2633,10 +2794,15 @@ export function defineConfig<
   K extends string = string extends Extract<keyof P, string> ? never : Extract<keyof P, string>,
   DK extends keyof ServiceDefaultsInput = never,
   I extends string = never,
+  // Constrained to the option names, so a key no option has still fails as an unknown field.
+  OK extends keyof DefineConfigOptions<TokenRecord, Record<string, unknown>> = never,
 >(
   // The second member infers the infra services' names `I` from their keys alone, as `services`'
-  // `Record<K, unknown>` infers the service names, for `reverseProxy.routes` to name.
-  opts: DefineConfigOptions<Top, P, K, DK, I> & { infra?: { 'docker-compose'?: true | { services?: Record<I, unknown> } } }, // oxfmt-ignore
+  // `Record<K, unknown>` infers the service names, for `reverseProxy.routes` to name. The third
+  // infers the config's own keys `OK`, also from the keys alone: whether one is `webui` decides
+  // whether the routes may name the web UI. (Inferring from `webui`'s value instead would fail
+  // whenever its `port` is a callback, whose contextual type fixes the parameter too early.)
+  opts: DefineConfigOptions<Top, P, K, DK, I, 'webui' extends OK ? typeof WEBUI_ROUTE : never> & { infra?: { 'docker-compose'?: true | { services?: Record<I, unknown> } } } & { [Q in OK]?: unknown }, // oxfmt-ignore
 ): Config<K, P, Top, I> {
   const result = v.safeParse(DefineConfigSchema, opts);
   if (!result.success) {
@@ -2886,10 +3052,25 @@ export function defineConfig<
   // service's route decides its public origin. (Types catch a misspelled name too, for a config
   // they can see.)
   for (const { field, name } of routeTargets(reverseProxy?.routes ?? [])) {
-    if (!allNames.has(name) && !infraNames.includes(name)) {
+    if (name === WEBUI_ROUTE) {
+      if (parsed.webui === undefined) {
+        throw new Error(`${field} is "${name}", but webui is not configured`);
+      }
+      // Its page, assets and socket are at the root, and the proxy forwards paths unchanged.
+      if (!field.endsWith('.service')) {
+        throw new Error(
+          `${field} is "${name}", but the web UI is served only at the root of a host: give it a \`service\` entry of its own`,
+        );
+      }
+    } else if (!allNames.has(name) && !infraNames.includes(name)) {
       throw new Error(`${field} is "${name}", but no service or infra service is named that`);
     }
   }
+  // The web UI sees the workspace context too; a port it can't settle fails only the session.
+  const webui =
+    parsed.webui === undefined
+      ? undefined
+      : resolveWebui(parsed.webui, workspaceBase, workspaceEnv.files);
 
   const packages = parsedPackages.map((config) => {
     // Its `rootDir` is settled into `dir`, and its `command` resolved below.
@@ -3050,6 +3231,7 @@ export function defineConfig<
     services: Object.fromEntries(packages.map((pkg) => [pkg.name, pkg])),
     urls,
     reverseProxy,
+    webui: webui && claimWebuiPort(webui, packages, services, reverseProxy?.port, parsed.apiPort),
     infra,
     session: parsed.session as Config<string>['session'],
     workspaceDir: resolvedWorkspaceDir,

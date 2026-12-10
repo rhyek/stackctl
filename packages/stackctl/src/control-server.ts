@@ -299,8 +299,14 @@ export async function startControlServer(opts: {
 
   // Localhost-only convenience API: HTTP methods are intentionally not enforced.
   const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
-    // Only the path is read, so the request's own `Host` never takes part in parsing it.
-    const { pathname: requested } = new URL(req.url ?? '/', REQUEST_URL_BASE);
+    // Only the path is read, so the request's own `Host` never takes part in parsing it. A target
+    // that is no URL, which any client can send, names nothing here.
+    let requested: string;
+    try {
+      requested = new URL(req.url ?? '/', REQUEST_URL_BASE).pathname;
+    } catch {
+      return send(res, 404, { error: 'not found' });
+    }
     const pathname = requested.replace(/\/+$/, '') || '/';
     const parts = pathname.split('/').filter(Boolean);
     // The single consolidated query endpoint. `pid`/`configPath`/`logFile`/`startedByAgent`

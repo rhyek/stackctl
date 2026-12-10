@@ -37,7 +37,15 @@ const MODES: Mode[] = ['normal', 'filter', 'commands'];
 const PHASES: Phase[] = ['starting', 'running', 'failed', 'stopping'];
 
 function ctx(over: Partial<KeyContext> = {}): KeyContext {
-  return { mode: 'normal', phase: 'running', focused: null, filter: '', menu: null, ...over };
+  return {
+    mode: 'normal',
+    phase: 'running',
+    focused: null,
+    filter: '',
+    menu: null,
+    canQuit: true,
+    ...over,
+  };
 }
 
 const appFocused = (state: ServiceState = 'running'): Entry => ({
@@ -72,7 +80,9 @@ function allContexts(): KeyContext[] {
       for (const focused of focuses) {
         for (const filter of ['', 'error api']) {
           for (const menu of mode === 'commands' ? menus : [null]) {
-            out.push({ mode, phase, focused, filter, menu });
+            for (const canQuit of [true, false]) {
+              out.push({ mode, phase, focused, filter, menu, canQuit });
+            }
           }
         }
       }
@@ -176,6 +186,19 @@ const HIDDEN: Record<Mode, (a: Action) => boolean> = {
 };
 
 describe('the key table', () => {
+  test('without canQuit, Ctrl+C resolves to nothing in every mode and phase', () => {
+    for (const mode of MODES) {
+      for (const phase of PHASES) {
+        const focused = mode === 'commands' ? appFocused() : null;
+        const menu =
+          mode === 'commands' ? { customSelected: false, customText: '', appServices: 1 } : null;
+        const c = ctx({ mode, phase, focused, menu });
+        expect(resolveKey(c, 'c', { ctrl: true }), `${mode} ${phase}`).toEqual({ type: 'quit' });
+        expect(resolveKey({ ...c, canQuit: false }, 'c', { ctrl: true }), `${mode} ${phase}`).toBeNull(); // oxfmt-ignore
+      }
+    }
+  });
+
   test('every hint resolves to the action its key resolves to', () => {
     for (const c of allContexts()) {
       for (const hint of [...hintsFor(c), ...hintsFor(c, 'menu')]) {
@@ -262,6 +285,13 @@ describe('the keys row', () => {
 
   test('running with no entries shows the log keys and quit', () => {
     expect(keysRow(hintsFor(ctx()))).toBe('  / filter  c clear  │  ^c quit');
+  });
+
+  test('without canQuit, the keys row has no ^c quit hint', () => {
+    expect(keysRow(hintsFor(ctx({ canQuit: false })))).toBe('  / filter  c clear');
+    expect(keysRow(hintsFor(ctx({ canQuit: false, focused: appFocused() })))).toBe(
+      '  ← → select  r restart  s stop  m commands  │  / filter  c clear',
+    );
   });
 
   test('t is no key, in any state', () => {

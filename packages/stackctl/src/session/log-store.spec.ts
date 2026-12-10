@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import { LINE_OVERHEAD_BYTES, LogStore, lineBytes } from './log-store';
+import { LINE_OVERHEAD_BYTES, type LogSource, LogStore, lineBytes } from './log-store';
+import type { LogView } from './log-view';
 import type { LogFilter, LogLine } from './types';
 
 let dir: string;
@@ -28,6 +29,13 @@ function newStore(maxBytes?: number): LogStore {
   return store;
 }
 
+/** A view the store follows, as a screen's is while it is mounted: it takes each line as it comes. */
+function followed(s: LogStore): LogView {
+  const view = s.createView();
+  view.subscribe(() => {});
+  return view;
+}
+
 const TS = '2026-09-06 08:00:00';
 const ESC = String.fromCharCode(27);
 // Raw SGR sequences, colored whatever chalk's level is under the test runner.
@@ -50,7 +58,7 @@ function line(text: string, opts: Partial<Omit<LogLine, 'id'>> = {}): Omit<LogLi
   };
 }
 
-function texts(s: LogStore): string[] {
+function texts(s: LogSource): string[] {
   return s.getVisibleLines().map((l) => l.text);
 }
 
@@ -102,18 +110,20 @@ describe('subscription', () => {
 
   test('returns the same array for one version', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('a'));
-    s.applyFilter({ text: 'a' });
-    expect(s.getVisibleLines()).toBe(s.getVisibleLines());
+    v.applyFilter({ text: 'a' });
+    expect(v.getVisibleLines()).toBe(v.getVisibleLines());
   });
 
   test('a hidden line still bumps the version', () => {
     const s = newStore();
-    s.applyFilter({ text: 'nothing-matches-this' });
-    const before = s.getVersion();
+    const v = followed(s);
+    v.applyFilter({ text: 'nothing-matches-this' });
+    const before = v.getVersion();
     s.append(line('hidden'));
-    expect(texts(s)).toEqual([]);
-    expect(s.getVersion()).toBeGreaterThan(before);
+    expect(texts(v)).toEqual([]);
+    expect(v.getVersion()).toBeGreaterThan(before);
   });
 });
 
@@ -163,25 +173,27 @@ describe('the buffer', () => {
     expect(b!.id).toBeGreaterThan(a!.id);
   });
 
-  test('clear drops every line, not the logfile, and bumps the version', () => {
+  test("a view's clear hides every line so far, not the logfile, and bumps its version", () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('before'));
-    const before = s.getVersion();
-    s.clear();
-    expect(texts(s)).toEqual([]);
-    expect(s.getVersion()).toBeGreaterThan(before);
+    const before = v.getVersion();
+    v.clear();
+    expect(texts(v)).toEqual([]);
+    expect(v.getVersion()).toBeGreaterThan(before);
     s.append(line('after'));
-    expect(texts(s)).toEqual(['after']);
+    expect(texts(v)).toEqual(['after']);
     expect(fs.readFileSync(s.getLogFile(), 'utf8')).toBe(`${TS} [web] before\n${TS} [web] after\n`);
   });
 
-  test('clear forgets the open entries, so the next line starts a new one', () => {
+  test("a view's clear leaves the rest of a cleared entry hidden", () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('[INFO] header'));
-    s.clear();
+    v.clear();
     s.append(line('  key: value'));
-    s.applyFilter({ text: 'header' });
-    expect(texts(s)).toEqual([]);
+    v.applyFilter({ text: 'header' });
+    expect(texts(v)).toEqual([]);
   });
 });
 
@@ -207,11 +219,12 @@ describe('the logfile', () => {
 
   test('logfile gets every line even when the buffer evicts', () => {
     const s = newStore(1);
-    s.applyFilter({ text: 'shown' });
+    const v = followed(s);
+    v.applyFilter({ text: 'shown' });
     for (let i = 0; i < 5; i++) {
       s.append(line(`line ${String(i)}`));
     }
-    expect(texts(s)).toEqual([]);
+    expect(texts(v)).toEqual([]);
     const written = fs.readFileSync(s.getLogFile(), 'utf8').trimEnd().split('\n');
     expect(written).toEqual([0, 1, 2, 3, 4].map((i) => `${TS} [web] line ${String(i)}`));
   });
@@ -228,160 +241,175 @@ describe('the logfile', () => {
 describe('the filter', () => {
   test('filter hides non-matching lines and bumps the version', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('GET /health'));
     s.append(line('POST /todos'));
-    const before = s.getVersion();
-    s.applyFilter({ text: 'todos' });
-    expect(texts(s)).toEqual(['POST /todos']);
-    expect(s.getVersion()).toBeGreaterThan(before);
+    const before = v.getVersion();
+    v.applyFilter({ text: 'todos' });
+    expect(texts(v)).toEqual(['POST /todos']);
+    expect(v.getVersion()).toBeGreaterThan(before);
   });
 
   test('clearing the filter shows every buffered line again', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('a'));
     s.append(line('b'));
-    s.applyFilter({ text: 'a' });
-    s.applyFilter(null);
-    expect(texts(s)).toEqual(['a', 'b']);
-    s.applyFilter({ text: '  ' });
-    expect(texts(s)).toEqual(['a', 'b']);
+    v.applyFilter({ text: 'a' });
+    v.applyFilter(null);
+    expect(texts(v)).toEqual(['a', 'b']);
+    v.applyFilter({ text: '  ' });
+    expect(texts(v)).toEqual(['a', 'b']);
   });
 
   test('every term must match, in any order', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('added todo item'));
     s.append(line('added user'));
-    s.applyFilter({ text: 'item  added' });
-    expect(texts(s)).toEqual(['added todo item']);
+    v.applyFilter({ text: 'item  added' });
+    expect(texts(v)).toEqual(['added todo item']);
   });
 
   test('matches case- and accent-insensitively both ways', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('Málaga'));
     s.append(line('Malaga'));
     s.append(line('Added TODO item'));
-    s.applyFilter({ text: 'malaga' });
-    expect(texts(s)).toEqual(['Málaga', 'Malaga']);
-    s.applyFilter({ text: 'málaga' });
-    expect(texts(s)).toEqual(['Málaga', 'Malaga']);
-    s.applyFilter({ text: 'added todo' });
-    expect(texts(s)).toEqual(['Added TODO item']);
+    v.applyFilter({ text: 'malaga' });
+    expect(texts(v)).toEqual(['Málaga', 'Malaga']);
+    v.applyFilter({ text: 'málaga' });
+    expect(texts(v)).toEqual(['Málaga', 'Malaga']);
+    v.applyFilter({ text: 'added todo' });
+    expect(texts(v)).toEqual(['Added TODO item']);
   });
 
   test('matches the filter key as well as the text', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('listening', { service: 'api' }));
     s.append(line('[INFO] shutting down', { service: null }));
     s.append(line('ready', { service: 'web' }));
-    s.applyFilter({ text: 'api' });
-    expect(texts(s)).toEqual(['listening']);
-    s.applyFilter({ text: 'system' });
-    expect(texts(s)).toEqual(['[INFO] shutting down']);
-    s.applyFilter({ text: 'stackctl' });
-    expect(texts(s)).toEqual([]);
+    v.applyFilter({ text: 'api' });
+    expect(texts(v)).toEqual(['listening']);
+    v.applyFilter({ text: 'system' });
+    expect(texts(v)).toEqual(['[INFO] shutting down']);
+    v.applyFilter({ text: 'stackctl' });
+    expect(texts(v)).toEqual([]);
   });
 
   test('gives error lines no special treatment', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('boom', { isError: true }));
     s.append(line('error: not found'));
-    s.applyFilter({ text: 'error' });
-    expect(texts(s)).toEqual(['error: not found']);
+    v.applyFilter({ text: 'error' });
+    expect(texts(v)).toEqual(['error: not found']);
   });
 
   test('shows an entry whole when any of its lines matches', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('[INFO] request', { continues: false }));
     s.append(line('  path: /todos', { continues: true }));
     s.append(line('[INFO] other'));
-    s.applyFilter({ text: 'todos' });
-    expect(texts(s)).toEqual(['[INFO] request', '  path: /todos']);
-    s.applyFilter({ text: 'request' });
-    expect(texts(s)).toEqual(['[INFO] request', '  path: /todos']);
+    v.applyFilter({ text: 'todos' });
+    expect(texts(v)).toEqual(['[INFO] request', '  path: /todos']);
+    v.applyFilter({ text: 'request' });
+    expect(texts(v)).toEqual(['[INFO] request', '  path: /todos']);
   });
 
   test("another key's lines interleaving don't break an entry up", () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('[INFO] request'));
     s.append(line('noise', { service: 'api' }));
     s.append(line('  path: /todos'));
-    s.applyFilter({ text: 'request' });
-    expect(texts(s)).toEqual(['[INFO] request', '  path: /todos']);
+    v.applyFilter({ text: 'request' });
+    expect(texts(v)).toEqual(['[INFO] request', '  path: /todos']);
   });
 
   test('an indented line continues its key’s entry; colors before the indent are skipped', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('[INFO] request'));
     s.append(line(`${gray}\tat handler`));
     s.append(line('next'));
-    s.applyFilter({ text: 'request' });
-    expect(texts(s)).toEqual(['[INFO] request', `${gray}        at handler`]);
+    v.applyFilter({ text: 'request' });
+    expect(texts(v)).toEqual(['[INFO] request', `${gray}        at handler`]);
   });
 
   test('an indented line with no entry of its key before it starts one', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('[INFO] request', { service: 'api' }));
     s.append(line('  path: /todos'));
-    s.applyFilter({ text: 'path' });
-    expect(texts(s)).toEqual(['  path: /todos']);
+    v.applyFilter({ text: 'path' });
+    expect(texts(v)).toEqual(['  path: /todos']);
   });
 
   test('a structured result groups unindented lines too', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('first', { continues: false }));
     s.append(line('second', { continues: true }));
-    s.applyFilter({ text: 'second' });
-    expect(texts(s)).toEqual(['first', 'second']);
+    v.applyFilter({ text: 'second' });
+    expect(texts(v)).toEqual(['first', 'second']);
   });
 
   test('a line arriving under a filter is shown or hidden with its entry', () => {
     const s = newStore();
-    s.applyFilter({ text: 'todos' });
+    const v = followed(s);
+    v.applyFilter({ text: 'todos' });
     s.append(line('[INFO] request'));
     s.append(line('ready', { service: 'api' }));
-    expect(texts(s)).toEqual([]);
+    expect(texts(v)).toEqual([]);
     // The match comes on the entry's second line: the first is shown with it, in buffer order.
     s.append(line('  path: /todos'));
-    expect(texts(s)).toEqual(['[INFO] request', '  path: /todos']);
+    expect(texts(v)).toEqual(['[INFO] request', '  path: /todos']);
     s.append(line('  status: 200'));
-    expect(texts(s)).toEqual(['[INFO] request', '  path: /todos', '  status: 200']);
+    expect(texts(v)).toEqual(['[INFO] request', '  path: /todos', '  status: 200']);
     s.append(line('[INFO] another'));
-    expect(texts(s)).toHaveLength(3);
+    expect(texts(v)).toHaveLength(3);
   });
 
   test('a revealed entry merges in buffer order around lines already shown', () => {
     const s = newStore();
-    s.applyFilter({ text: 'todos' });
+    const v = followed(s);
+    v.applyFilter({ text: 'todos' });
     s.append(line('[INFO] request', { service: 'web' }));
     s.append(line('GET /todos', { service: 'api' }));
     s.append(line('  path: /todos', { service: 'web' }));
-    expect(texts(s)).toEqual(['[INFO] request', 'GET /todos', '  path: /todos']);
+    expect(texts(v)).toEqual(['[INFO] request', 'GET /todos', '  path: /todos']);
   });
 
   test('narrows to one service without changing what the text matches', () => {
     const s = newStore();
+    const v = followed(s);
     s.append(line('GET /todos', { service: 'api' }));
     s.append(line('GET /todos', { service: 'web' }));
     s.append(line('ready', { service: 'web' }));
-    s.applyFilter({ text: 'todos', service: 'web' });
-    expect(s.getVisibleLines().map((l) => l.service)).toEqual(['web']);
-    s.applyFilter({ text: '', service: 'web' });
-    expect(texts(s)).toEqual(['GET /todos', 'ready']);
-    s.applyFilter({ text: 'todos' });
-    expect(texts(s)).toEqual(['GET /todos', 'GET /todos']);
+    v.applyFilter({ text: 'todos', service: 'web' });
+    expect(v.getVisibleLines().map((l) => l.service)).toEqual(['web']);
+    v.applyFilter({ text: '', service: 'web' });
+    expect(texts(v)).toEqual(['GET /todos', 'ready']);
+    v.applyFilter({ text: 'todos' });
+    expect(texts(v)).toEqual(['GET /todos', 'GET /todos']);
   });
 
   test('evicting under a filter drops the oldest shown lines too', () => {
     const cost = 2 + LINE_OVERHEAD_BYTES;
     const s = newStore(cost * 4);
-    s.applyFilter({ text: 'a' });
+    const v = followed(s);
+    v.applyFilter({ text: 'a' });
     for (let i = 0; i < 12; i++) {
       s.append(line(i % 2 === 0 ? 'a' : 'b'));
     }
-    const all = s.getVisibleLines();
+    const all = v.getVisibleLines();
     expect(all.every((l) => l.text === 'a')).toBe(true);
-    s.applyFilter(null);
-    const buffered = s.getVisibleLines();
+    v.applyFilter(null);
+    const buffered = v.getVisibleLines();
     expect(all[0]!.id).toBeGreaterThanOrEqual(buffered[0]!.id);
     expect(buffered.filter((l) => l.text === 'a')).toEqual(all);
   });
@@ -389,49 +417,52 @@ describe('the filter', () => {
 
 describe('the filter after eviction', () => {
   /** The visible lines now, and after the same filter is applied afresh: they must agree. */
-  function bothWays(s: LogStore, filter: LogFilter): [string[], string[]] {
-    const incremental = texts(s);
-    s.applyFilter(filter);
-    return [incremental, texts(s)];
+  function bothWays(v: LogView, filter: LogFilter): [string[], string[]] {
+    const incremental = texts(v);
+    v.applyFilter(filter);
+    return [incremental, texts(v)];
   }
 
   const cost = (text: string) => text.length * 2 + LINE_OVERHEAD_BYTES;
 
   test('hides the rest of an entry once its matching line is evicted', () => {
     const s = newStore(cost('  k0: v') * 3);
-    s.applyFilter({ text: 'request' });
+    const v = followed(s);
+    v.applyFilter({ text: 'request' });
     s.append(line('[INFO] request'));
     for (let i = 0; i < 5; i++) {
       s.append(line(`  k${String(i)}: v`));
     }
-    const [incremental, afresh] = bothWays(s, { text: 'request' });
+    const [incremental, afresh] = bothWays(v, { text: 'request' });
     expect(incremental).toEqual([]);
     expect(afresh).toEqual([]);
   });
 
   test('keeps an entry shown while a matching line of it is still buffered', () => {
     const s = newStore(cost('  k0: v') * 3);
-    s.applyFilter({ text: 'request' });
+    const v = followed(s);
+    v.applyFilter({ text: 'request' });
     s.append(line('[INFO] header'));
     s.append(line('  k0: v'));
     s.append(line('  request: 1'));
     s.append(line('  k1: v'));
-    const [incremental, afresh] = bothWays(s, { text: 'request' });
+    const [incremental, afresh] = bothWays(v, { text: 'request' });
     expect(incremental).toEqual(['  request: 1', '  k1: v']);
     expect(afresh).toEqual(incremental);
   });
 
   test('a continuation whose entry was evicted is judged with that entry’s buffered lines', () => {
     const s = newStore(cost('  k0: v') * 3);
+    const v = followed(s);
     s.append(line('[INFO] request'));
     s.append(line('  k0: v'));
     s.append(line('  k1: v'));
     s.append(line('  k2: v'));
     // The header went when `  k1` arrived: the entry's buffered lines are `k0` to `k2`.
-    s.applyFilter({ text: 'k2' });
-    expect(texts(s)).toEqual(['  k0: v', '  k1: v', '  k2: v']);
+    v.applyFilter({ text: 'k2' });
+    expect(texts(v)).toEqual(['  k0: v', '  k1: v', '  k2: v']);
     s.append(line('  k3: v'));
-    const [incremental, afresh] = bothWays(s, { text: 'k2' });
+    const [incremental, afresh] = bothWays(v, { text: 'k2' });
     expect(incremental).toEqual(['  k2: v', '  k3: v']);
     expect(afresh).toEqual(incremental);
   });

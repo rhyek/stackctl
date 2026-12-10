@@ -850,3 +850,20 @@ describe('control-server', () => {
     });
   });
 });
+
+test('a request target that is no URL is not found, and the control API answers on', async () => {
+  server = await startControlServer({ quitHandler: () => {}, port: 0, configPath: '/ws/c.ts' });
+  server.bindSession(fakeManager());
+  await settled();
+  const statusLine = await new Promise<string>((resolve, reject) => {
+    const socket = net.connect(server!.port, '127.0.0.1');
+    socket.once('data', (chunk: Buffer) => {
+      resolve(chunk.toString('utf8').split('\r\n')[0]!);
+      socket.destroy();
+    });
+    socket.once('error', reject);
+    socket.write('GET //[ HTTP/1.1\r\nHost: localhost\r\n\r\n');
+  });
+  expect(statusLine).toMatch(/^HTTP\/1\.1 404 /);
+  expect(await createControlClient(server.port).query.status()).not.toBeNull();
+});

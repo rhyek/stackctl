@@ -23,6 +23,8 @@ export default defineConfig({
       { subdomain: 'api', service: 'backend' },
       // An infra service is routed the same way: Mailpit's web UI at http://mail.localhost:21050.
       { subdomain: 'mail', service: 'mail' },
+      // The session's own web UI (`webui` below) at http://stackctl.localhost:21050.
+      { subdomain: 'stackctl', service: 'stackctl:webui' },
       // The frontend's own host, http://app.localhost:21050: its public origin, and so the
       // PUBLIC_ORIGIN its Vite config reads.
       { subdomain: 'app', service: 'frontend' },
@@ -32,6 +34,10 @@ export default defineConfig({
       { subdomain: '*', paths: { '/todos/**': 'backend', '/**': 'frontend' } },
     ],
   },
+  // The session's terminal UI in a browser, at http://localhost:21058: each tab its own view, which
+  // can do anything the terminal can but end the session. Its port is STACKCTL_WEBUI_PORT, from
+  // .env.development.
+  webui: true,
   // Infrastructure that isn't an application service: the Postgres and the mail catcher in
   // ./docker-compose.yaml. `stackctl infra start` starts them and waits for their healthchecks;
   // `pnpm dev` does the same before starting the services, and leaves them running when you quit.

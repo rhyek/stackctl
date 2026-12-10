@@ -73,6 +73,8 @@ export interface UiContext {
   hasSelection: boolean;
   /** A sticky toast is on screen. */
   hasStickyToast: boolean;
+  /** Whether this screen may end the session; it may unless this says `false` (a web UI tab). */
+  canQuit?: boolean;
 }
 
 export type UiEvent =
@@ -150,7 +152,14 @@ export function keyContext(state: UiState, ctx: UiContext): KeyContext {
           appServices: ctx.entries.filter((e) => e.kind === 'app').length,
         }
       : null;
-  return { mode: state.mode, phase: ctx.phase, focused, filter: state.filter, menu };
+  return {
+    mode: state.mode,
+    phase: ctx.phase,
+    focused,
+    filter: state.filter,
+    menu,
+    canQuit: ctx.canQuit ?? true,
+  };
 }
 
 /**
@@ -250,6 +259,10 @@ function dropLast(text: string): string {
 }
 
 function quit(d: Draft, at: number, ctx: UiContext): void {
+  // A web UI tab never ends the session, whatever key or click asked.
+  if (ctx.canQuit === false) {
+    return;
+  }
   if (ctx.phase !== 'running') {
     // No confirmation during startup, after a startup failure, or for the second request.
     d.effects.push({ type: 'shutdown' });

@@ -4918,3 +4918,168 @@ describe('the resolved config', () => {
     expect(JSON.parse(JSON.stringify(config)).workspaceDir).toBe(path.resolve(ws));
   });
 });
+
+describe('webui', () => {
+  let ws: string;
+  const shell = process.env.STACKCTL_WEBUI_PORT;
+  beforeEach(() => {
+    ws = fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-webui-'));
+    delete process.env.STACKCTL_WEBUI_PORT;
+  });
+  afterEach(() => {
+    fs.rmSync(ws, { recursive: true, force: true });
+    if (shell === undefined) {
+      delete process.env.STACKCTL_WEBUI_PORT;
+    } else {
+      process.env.STACKCTL_WEBUI_PORT = shell;
+    }
+  });
+
+  const withWebui = (webui: unknown, extra: Record<string, unknown> = {}) =>
+    defineConfig({
+      workspaceDir: ws,
+      serviceDefaults: { rootDir: 'packages' },
+      services: { web: { port: 3000 } },
+      ...extra,
+      webui: webui as true,
+    } as RootedOpts) as unknown as Config<string>;
+
+  test('is absent from the resolved config when the block is omitted', () => {
+    const cfg = defineConfig({
+      workspaceDir: ws,
+      serviceDefaults: { rootDir: 'packages' },
+      services: { web: {} },
+    });
+    expect(cfg.webui).toBeUndefined();
+  });
+
+  test('takes a literal port', () => {
+    expect(withWebui({ port: 4100 }).webui).toEqual({
+      port: 4100,
+      portError: null,
+      allowedOrigins: [],
+    });
+  });
+
+  test('takes STACKCTL_WEBUI_PORT from a workspace env file when the port is omitted', () => {
+    fs.writeFileSync(path.join(ws, '.env'), 'STACKCTL_WEBUI_PORT=4101\n');
+    expect(withWebui(true).webui?.port).toBe(4101);
+    expect(withWebui({}).webui?.port).toBe(4101);
+  });
+
+  test('takes STACKCTL_WEBUI_PORT from the shell, over a file', () => {
+    process.env.STACKCTL_WEBUI_PORT = '4102';
+    expect(withWebui(true).webui?.port).toBe(4102);
+    fs.writeFileSync(path.join(ws, '.env'), 'STACKCTL_WEBUI_PORT=4101\n');
+    expect(withWebui(true).webui?.port).toBe(4102);
+  });
+
+  test('resolves a port callback over the workspace context', () => {
+    fs.writeFileSync(path.join(ws, '.env'), 'MY_PORT=4103\n');
+    const port = ({ envs }: { envs: Record<string, string | undefined> }) => Number(envs.MY_PORT);
+    const cfg = withWebui({ port });
+    expect(cfg.webui?.port).toBe(4103);
+    expect(cfg.webui!.port).toBe(4103);
+    expect(cfg.webui!.portError).toBeNull();
+  });
+
+  test('leaves a missing port to the session: the config loads, saying why it has none', () => {
+    const cfg = withWebui({});
+    expect(cfg.webui).toMatchObject({ port: null, allowedOrigins: [] });
+    expect(cfg.webui!.portError).toMatch(/webui\.port.*STACKCTL_WEBUI_PORT/s);
+  });
+
+  test('a port callback that throws fails only the session, with what it threw', () => {
+    const cfg = withWebui({
+      port: () => {
+        throw new Error('WEBUI_PORT is not set');
+      },
+    });
+    expect(cfg.webui?.port).toBeNull();
+    expect(cfg.webui!.portError).toMatch('webui.port: callback threw: WEBUI_PORT is not set');
+  });
+
+  test('the reason a port is missing travels with a copy of the config', () => {
+    const cfg = withWebui({});
+    const copy = structuredClone({ ...cfg.webui! });
+    expect(copy.portError).toMatch(/webui\.port.*STACKCTL_WEBUI_PORT/s);
+  });
+
+  test.each(['abc', '0', '70000', '41.5'])(
+    'rejects STACKCTL_WEBUI_PORT=%s when the session asks',
+    (value) => {
+      fs.writeFileSync(path.join(ws, '.env'), `STACKCTL_WEBUI_PORT=${value}\n`);
+      const cfg = withWebui(true);
+      expect(cfg.webui?.port).toBeNull();
+      expect(cfg.webui!.portError).toMatch(`STACKCTL_WEBUI_PORT is "${value}"`);
+    },
+  );
+
+  test('rejects a callback that returns no port, when the session asks', () => {
+    const cfg = withWebui({ port: () => Number(undefined) });
+    expect(cfg.webui!.portError).toMatch('webui.port: callback returned NaN');
+  });
+
+  test.each([
+    ['a service', { port: 3000 }, {}, "webui.port 3000 is also web's port"],
+    [
+      'the reverse proxy',
+      { port: 4000 },
+      { reverseProxy: { port: 4000 } },
+      "webui.port 4000 is also the reverse proxy's port",
+    ],
+    ['the control API', { port: 4200 }, { apiPort: 4200 }, "webui.port 4200 is also the control API's port"], // oxfmt-ignore
+  ])('a port %s already has fails the session, naming it', (_what, webui, extra, message) => {
+    const cfg = withWebui(webui, extra);
+    expect(cfg.webui?.port).toBeNull();
+    expect(cfg.webui!.portError).toMatch(message);
+  });
+
+  test('takes allowedOrigins', () => {
+    const allowedOrigins = ['https://console.example.dev'];
+    expect(withWebui({ port: 4100, allowedOrigins }).webui).toEqual({
+      port: 4100,
+      portError: null,
+      allowedOrigins,
+    });
+  });
+
+  test.each([
+    'console.example.dev',
+    'https://console.example.dev/x',
+    'https://console.example.dev/',
+  ])('rejects allowedOrigins entry %s', (origin) => {
+    expect(() => withWebui({ port: 4100, allowedOrigins: [origin] })).toThrow(
+      /webui\.allowedOrigins\[0\] .* is not an origin/,
+    );
+  });
+
+  test('a route may name stackctl:webui once webui is configured', () => {
+    const routes = [{ subdomain: 'stackctl', service: 'stackctl:webui' }];
+    const cfg = withWebui({ port: 4100 }, { reverseProxy: { port: 4000, routes } });
+    expect(cfg.reverseProxy?.routes).toEqual([
+      { subdomain: ['stackctl'], service: 'stackctl:webui' },
+    ]);
+  });
+
+  test('a path route to stackctl:webui is an error: it needs a host of its own', () => {
+    const routes = [{ subdomain: '*', paths: { '/ui/**': 'stackctl:webui', '/**': 'web' } }];
+    expect(() => withWebui({ port: 4100 }, { reverseProxy: { port: 4000, routes } })).toThrow(
+      'reverseProxy.routes[0].paths["/ui/**"] is "stackctl:webui", but the web UI is served only at the root of a host: give it a `service` entry of its own',
+    );
+  });
+
+  test('a route naming stackctl:webui without webui is an error', () => {
+    expect(() =>
+      defineConfig({
+        workspaceDir: ws,
+        serviceDefaults: { rootDir: 'packages' },
+        services: { web: { port: 3000 } },
+        reverseProxy: {
+          port: 4000,
+          routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' as 'web' }],
+        },
+      }),
+    ).toThrow('reverseProxy.routes[0].service is "stackctl:webui", but webui is not configured');
+  });
+});

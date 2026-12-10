@@ -67,6 +67,15 @@ const focusOn = (name: string): UiState => ({
 });
 
 describe('the quit confirmation', () => {
+  test('a screen that cannot quit does nothing on a quit, key or click, in any phase', () => {
+    for (const phase of ['starting', 'running', 'failed', 'stopping'] as const) {
+      const ctx = context({ phase, canQuit: false });
+      const twice = run(initialUiState, [{ key: QUIT }, { key: QUIT }, { click: QUIT }], { ctx });
+      expect(twice.effects, phase).toEqual([]);
+      expect(twice.state.pending, phase).toEqual([]);
+    }
+  });
+
   test('a second quit within expiry confirms', () => {
     const first = run(initialUiState, [{ key: QUIT }], { at: 1_000 });
     expect(first.effects).toEqual([{ type: 'arm', kind: 'quit', ms: QUIT_CONFIRM_MS }]);

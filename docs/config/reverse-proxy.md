@@ -79,7 +79,8 @@ routes: [
 | `paths`     | Path globs to services, in [picomatch](https://github.com/micromatch/picomatch) syntax. The first glob that matches wins. |
 
 A route leads to an application service or an [infra service](./infra.md#port-and-urls) with a
-`port`. Names are type-checked.
+`port`, or to the session's [web UI](./webui.md#through-the-reverse-proxy) as
+`'stackctl:webui'`. Names are type-checked.
 
 **How a request is matched:**
 

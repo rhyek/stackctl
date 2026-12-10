@@ -30,6 +30,8 @@ export type {
   ResolvedReverseProxy,
   ResolvedReverseProxyRoute,
   ResolvedPublicAddress,
+  WebuiInput,
+  ResolvedWebui,
   ConfigContext,
   ServiceContext,
   ServiceDetails,

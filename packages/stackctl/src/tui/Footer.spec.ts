@@ -207,6 +207,14 @@ describe('Design A at 104 columns (S2-R14)', () => {
     expect(focusSpan(layout.rows[1]!)).toEqual([5, 7]);
   });
 
+  test('a screen that cannot quit has no ^c quit hint', () => {
+    const layout = footerLayout(running(), ui(), 104, { canQuit: false });
+    expect(renderFooter(layout, 104)[3]).toBe(
+      '← → select  r restart  s stop  m commands  │  logs: / filter  c clear',
+    );
+    expect(layout.targets.some((t) => t.action?.type === 'quit')).toBe(false);
+  });
+
   test('mockup 2: running, db focused', () => {
     const layout = footerLayout(running(), ui({ focus: { kind: 'infra', name: 'db' } }), 104);
     expect(renderFooter(layout, 104)).toEqual([

@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { Box, Text } from 'ink';
 import { copyToClipboard } from '../clipboard';
-import { computeWindow, convertOffset, windowRows } from '../log-window';
+import { RowIndex, computeWindow, convertOffset, windowRows } from '../log-window';
 import { paintMatchRows } from '../match-highlight';
 import type { MouseReport } from '../mouse';
 import {
@@ -72,8 +72,9 @@ export type LogViewport = {
  *
  * It subscribes to the buffer, holds a scroll position, and materializes **only**
  * the rendered rows that fit the pane — so a 50k-line buffer costs the same to
- * draw as a 50-line one. Row counts are memoized per line by the source, and
- * only the handful of on-screen lines are ever wrapped into strings.
+ * draw as a 50-line one. Row counts are memoized per line by the source and summed as lines
+ * arrive (a {@link RowIndex} per timestamp layout), and only the handful of on-screen lines are
+ * ever wrapped into strings.
  */
 export function useLogViewport(source: LogSource, width: number, height: number): LogViewport {
   const version = useSyncExternalStore(
@@ -88,91 +89,115 @@ export function useLogViewport(source: LogSource, width: number, height: number)
   // change of layout (the date column appearing or vanishing) reflow thousands of wrapped rows
   // out from under a plain row count.
   const [scroll, setScroll] = useState<Scroll>(FOLLOWING);
-  // The two layouts' row counts, for the scroll callbacks to translate with.
-  const layoutRef = useRef<{ date: number[]; time: number[] }>({ date: [], time: [] });
+  // The two layouts' running row totals, kept up to date from one update to the next rather than
+  // summed over the whole buffer on each: only the lines that arrived since are counted. The
+  // scroll callbacks translate with them too. A new source starts them afresh: its line ids name
+  // other lines.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  const layouts = useMemo(() => ({ date: new RowIndex(), time: new RowIndex() }), [source]);
 
-  const { rows, dateTotalRows, dateMaxScroll, maxScroll, offset, firstVisibleFlatRow, tsMode } =
-    useMemo(() => {
-      const lines = source.getVisibleLines();
-      const dateRows = lines.map((line) => source.countRows(line, width, 'date'));
-      const timeRows = lines.map((line) => source.countRows(line, width, 'time'));
-      layoutRef.current = { date: dateRows, time: timeRows };
-      const dateWin = computeWindow(dateRows, height, scroll.offset);
+  const {
+    rows,
+    dateTotalRows,
+    dateGeneration,
+    dateRowsAdded,
+    dateMaxScroll,
+    maxScroll,
+    offset,
+    firstVisibleFlatRow,
+    tsMode,
+  } = useMemo(() => {
+    const lines = source.getVisibleLines();
+    // A new width, filter or label width lays every line out again.
+    const key = `${String(width)}:${String(source.getLayoutEpoch())}`;
+    const dateRows = layouts.date;
+    const timeRows = layouts.time;
+    dateRows.sync(lines, key, (line) => source.countRows(line, width, 'date'));
+    timeRows.sync(lines, key, (line) => source.countRows(line, width, 'time'));
+    const dateWin = computeWindow(dateRows, height, scroll.offset);
 
-      // Try the time-only layout first: the same bottom edge, laid out without the date column.
-      // It stands if every stamp it brings on screen is from one day; otherwise the date layout
-      // is rendered as-is. Either way the choice is a pure function of the stored position, so it
-      // can't flip back and forth on its own.
-      const timeOffset = convertOffset(dateRows, timeRows, scroll.offset);
-      const timeWin = computeWindow(timeRows, height, timeOffset);
-      const mode: TsMode = spansOneDay(lines, timeWin.startIndex, timeWin.endIndex)
-        ? 'time'
-        : 'date';
-      const win = mode === 'time' ? timeWin : dateWin;
-      const clampedOffset = Math.min(
-        Math.max(0, mode === 'time' ? timeOffset : scroll.offset),
-        win.maxScroll,
-      );
+    // Try the time-only layout first: the same bottom edge, laid out without the date column.
+    // It stands if every stamp it brings on screen is from one day; otherwise the date layout
+    // is rendered as-is. Either way the choice is a pure function of the stored position, so it
+    // can't flip back and forth on its own.
+    const timeOffset = convertOffset(dateRows, timeRows, scroll.offset);
+    const timeWin = computeWindow(timeRows, height, timeOffset);
+    const mode: TsMode = spansOneDay(lines, timeWin.startIndex, timeWin.endIndex) ? 'time' : 'date';
+    const win = mode === 'time' ? timeWin : dateWin;
+    const clampedOffset = Math.min(
+      Math.max(0, mode === 'time' ? timeOffset : scroll.offset),
+      win.maxScroll,
+    );
 
-      const rendered = windowRows<(typeof lines)[number], RowMeta>(
-        lines,
-        win,
-        (line, lineIndex) => {
-          // Where the value starts is a property of the *line*; where content starts is a property of
-          // each rendered row (a wrapped row begins past the hanging indent).
-          const { kind, valueStart } = classifyLine(line.text);
-          return source.wrapLineRows(line, width, mode).map((row, r) => ({
-            text: row.text,
-            contentStart: row.contentStart,
-            valueStart: r === 0 ? row.contentStart + valueStart : row.contentStart,
-            label: row.label,
-            lineIndex,
-            kind,
-          }));
-        },
-      );
-      // First on-screen flat row = bottom edge (totalRows - clamped offset) minus
-      // however many rows we actually rendered. Stable under appends, which is what
-      // lets a content-anchored selection ride along as new output arrives.
-      const firstVisible = win.totalRows - clampedOffset - rendered.length;
-      return {
-        rows: rendered,
-        dateTotalRows: dateWin.totalRows,
-        dateMaxScroll: dateWin.maxScroll,
-        maxScroll: win.maxScroll,
-        offset: clampedOffset,
-        firstVisibleFlatRow: firstVisible,
-        tsMode: mode,
-      };
-      // `version` is the buffer-change signal: getVisibleLines/countRows read
-      // mutable source state that only changes when the version bumps.
-      // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [source, version, width, height, scroll.offset]);
+    const rendered = windowRows<(typeof lines)[number], RowMeta>(lines, win, (line, lineIndex) => {
+      // Where the value starts is a property of the *line*; where content starts is a property of
+      // each rendered row (a wrapped row begins past the hanging indent).
+      const { kind, valueStart } = classifyLine(line.text);
+      return source.wrapLineRows(line, width, mode).map((row, r) => ({
+        text: row.text,
+        contentStart: row.contentStart,
+        valueStart: r === 0 ? row.contentStart + valueStart : row.contentStart,
+        label: row.label,
+        lineIndex,
+        kind,
+      }));
+    });
+    // First on-screen flat row = bottom edge (totalRows - clamped offset) minus
+    // however many rows we actually rendered. Stable under appends, which is what
+    // lets a content-anchored selection ride along as new output arrives.
+    const firstVisible = win.totalRows - clampedOffset - rendered.length;
+    return {
+      rows: rendered,
+      dateTotalRows: dateWin.totalRows,
+      dateGeneration: dateRows.generation,
+      dateRowsAdded: dateRows.rowsAdded,
+      dateMaxScroll: dateWin.maxScroll,
+      maxScroll: win.maxScroll,
+      offset: clampedOffset,
+      firstVisibleFlatRow: firstVisible,
+      tsMode: mode,
+    };
+    // `version` is the buffer-change signal: getVisibleLines/countRows read
+    // mutable source state that only changes when the version bumps.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, layouts, version, width, height, scroll.offset]);
 
-  // Keep a scrolled-up view pinned to the same content as the buffer grows or
-  // shrinks; stay following at the bottom otherwise. Measured in the date layout,
+  // Keep a scrolled-up view pinned to the same content as lines arrive below it; stay following
+  // at the bottom otherwise. It moves by the rows added at the end, not the net change: lines a
+  // full buffer drops from its front meanwhile are above the view. When every line was laid out
+  // afresh (a new width, a filter), only the net change is known. Measured in the date layout,
   // like the stored offset, so a change of timestamp layout contributes nothing.
-  const prevTotalRef = useRef(dateTotalRows);
+  const prevLayoutRef = useRef({
+    generation: dateGeneration,
+    added: dateRowsAdded,
+    total: dateTotalRows,
+  });
   useEffect(() => {
-    const delta = dateTotalRows - prevTotalRef.current;
-    prevTotalRef.current = dateTotalRows;
+    const prev = prevLayoutRef.current;
+    const delta =
+      dateGeneration === prev.generation ? dateRowsAdded - prev.added : dateTotalRows - prev.total;
+    prevLayoutRef.current = {
+      generation: dateGeneration,
+      added: dateRowsAdded,
+      total: dateTotalRows,
+    };
     if (delta !== 0) {
       setScroll((current) => onContentResized(current, delta, dateMaxScroll));
     }
-  }, [dateTotalRows, dateMaxScroll]);
+  }, [dateGeneration, dateRowsAdded, dateTotalRows, dateMaxScroll]);
 
   // Scroll by `delta` rows *as rendered*: translate the stored position into the rendered
   // layout, move, and translate back.
   const scrollRendered = useCallback(
     (delta: number) =>
       setScroll((current) => {
-        const { date, time } = layoutRef.current;
+        const { date, time } = layouts;
         const from = tsMode === 'time' ? convertOffset(date, time, current.offset) : current.offset;
         const moved = scrollByRows({ offset: from }, delta, maxScroll);
         const back = tsMode === 'time' ? convertOffset(time, date, moved.offset) : moved.offset;
         return back === 0 ? FOLLOWING : { offset: back };
       }),
-    [tsMode, maxScroll],
+    [layouts, tsMode, maxScroll],
   );
   const scrollLines = scrollRendered;
   const scrollPages = useCallback(
@@ -256,8 +281,14 @@ export function useDragSelection(opts: {
    */
   notify: Toasts['notify'];
   dismiss: Toasts['dismiss'];
+  /**
+   * Puts text on the clipboard, answering `false` when it couldn't: {@link copyToClipboard}
+   * unless given (a web UI tab's own).
+   */
+  copy?: (text: string) => boolean;
 }): DragSelection {
   const { rows, firstVisibleFlatRow, topHeight, paneHeight, notify, dismiss } = opts;
+  const copy = opts.copy ?? copyToClipboard;
 
   const selectionRef = useRef<Selection | null>(null);
   const draggingRef = useRef(false);
@@ -308,11 +339,13 @@ export function useDragSelection(opts: {
   // by drag-release copy and footer click-to-copy.
   const flashCopy = useCallback(
     (text: string, label: string) => {
-      copyToClipboard(text);
+      const copied = copy(text);
       // Copies replace rather than stack: three drags in a row are one running
       // answer to "what's on my clipboard?", not three things to read.
       retireCopyToast();
-      copyToastRef.current = notify({ message: `✓ ${label} to clipboard` });
+      copyToastRef.current = notify({
+        message: copied ? `✓ ${label} to clipboard` : 'Too large to copy here',
+      });
       cancelLinger();
       lingerTimer.current = setTimeout(() => {
         lingerTimer.current = null;
@@ -325,7 +358,7 @@ export function useDragSelection(opts: {
         forceRender();
       }, SELECTION_LINGER_MS);
     },
-    [cancelLinger, retireCopyToast, notify],
+    [cancelLinger, retireCopyToast, notify, copy],
   );
 
   const onMouse = (report: PointerReport) => {

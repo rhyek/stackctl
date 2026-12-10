@@ -215,6 +215,39 @@ describe('useLogViewport timestamp layout', () => {
 });
 
 describe('useDragSelection', () => {
+  test('a copy that could not be made says so, instead of "copied"', async () => {
+    const logs = newStore();
+    logAt(logs, '2026-09-06 08:00:00', 'line one');
+    const stdout = Object.assign(new Writable({ write: (_c, _e, cb) => cb() }), { columns: 80 });
+    const toasts: string[] = [];
+    const notify = (toast: { message: string }) => toasts.push(toast.message);
+    const dismiss = () => {};
+    const copy = () => false;
+    const handle: { selection?: DragSelection } = {};
+    function Harness() {
+      const viewport = useLogViewport(logs, 80, 5);
+      const selection = useDragSelection({
+        rows: viewport.rows,
+        firstVisibleFlatRow: viewport.firstVisibleFlatRow,
+        topHeight: 0,
+        paneHeight: 5,
+        notify,
+        dismiss,
+        copy,
+      });
+      handle.selection = selection;
+      return h(LogPane, { rows: viewport.rows, highlights: selection.highlights });
+    }
+    const instance = render(h(Harness), { stdout: stdout as unknown as NodeJS.WriteStream, debug: true }); // oxfmt-ignore
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      handle.selection!.flashCopy('line one', 'copied 8 chars');
+      expect(toasts).toEqual(['Too large to copy here']);
+    } finally {
+      instance.unmount();
+    }
+  });
+
   test('a selection scrolled out of view is still a selection', async () => {
     const logs = newStore();
     for (let i = 0; i < 20; i++) {

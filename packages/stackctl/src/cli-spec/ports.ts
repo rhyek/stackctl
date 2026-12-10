@@ -21,6 +21,12 @@ const BASE = {
   e2eWeb: 21082,
   /** The end-to-end fixture's control API, when a test pins it. */
   e2eControl: 21085,
+  /** The end-to-end fixture's web UI, when a test configures one. */
+  e2eWebui: 21086,
+  /** The end-to-end fixture's dev reverse proxy, when a test configures one. */
+  e2eProxy: 21087,
+  /** The web UI server's spec (`src/webui/server.spec.ts`). */
+  specWebui: 21095,
   /** The first of the ten ports the end-to-end fixture may take (21080–21089). */
   e2eFirst: 21080,
 } as const;

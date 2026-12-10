@@ -16,6 +16,10 @@ export const PORTS = {
   web: testPort('e2eWeb'),
   /** The control API's port when a test pins it (`E2E_API_PORT`). */
   pinnedControl: testPort('e2eControl'),
+  /** The web UI's port, for the tests that set `E2E_WEBUI` (`STACKCTL_WEBUI_PORT`). */
+  webui: testPort('e2eWebui'),
+  /** The dev reverse proxy's, for the tests that set `E2E_WEBUI`. */
+  proxy: testPort('e2eProxy'),
 } as const;
 
 export const FIXTURE_PORTS = Array.from({ length: 10 }, (_, i) => testPort('e2eFirst') + i);
@@ -38,6 +42,17 @@ export default defineConfig({
   serviceDefaults: { rootDir: 'apps' },
   // The failed-startup scenario pins the control API to a port the test holds.
   ...(process.env.E2E_API_PORT ? { apiPort: Number(process.env.E2E_API_PORT) } : {}),
+  // The web UI, routed through the proxy, for the tests that set \`E2E_WEBUI\`; its port is
+  // STACKCTL_WEBUI_PORT, which they set too.
+  ...(process.env.E2E_WEBUI
+    ? {
+        webui: true,
+        reverseProxy: {
+          port: ${String(PORTS.proxy)},
+          routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }],
+        },
+      }
+    : {}),
   // The session's own beforeStart, for the test that sets \`E2E_SESSION_HOOK\`.
   ...(process.env.E2E_SESSION_HOOK
     ? { session: { lifecycle: { beforeStart: ({ mode, log }) => log(\`session hook: \${mode}\`) } } }
