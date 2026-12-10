@@ -39,11 +39,12 @@ interface LineLayout {
   nameWidth: number;
   /** The hanging indent before it is capped. */
   indent: number;
-  /** The width and the label width `counts` was computed for. */
-  cols: number;
-  labelWidth: number;
-  /** Row counts at `cols`, per mode, side by side so neither evicts the other. */
-  counts: Partial<Record<TimestampMode, number>>;
+  /**
+   * Row counts, per width and label width, most recently used first, and per mode side by side so
+   * neither evicts the other. A few widths are kept: the terminal and each web UI tab may repaint
+   * at their own.
+   */
+  counts: { cols: number; labelWidth: number; byMode: Partial<Record<TimestampMode, number>> }[];
   /** The latest rows built, and the width, mode and stamp they were built with. */
   rows: {
     cols: number;
@@ -73,9 +74,7 @@ function layoutOf(line: LogLine): LineLayout {
       measure: measureText(line.text),
       nameWidth: stringWidth(line.label.name),
       indent: hangingIndent(line.text),
-      cols: -1,
-      labelWidth: -1,
-      counts: {},
+      counts: [],
       rows: null,
     };
     layouts.set(line, layout);
@@ -104,6 +103,25 @@ function wrapWidth(layout: LineLayout, cols: number, gutter: number): number | n
   return layout.measure.width <= width || width <= MIN_WRAP_WIDTH ? null : width;
 }
 
+/** How many widths a line keeps row counts for. */
+const COUNT_WIDTHS = 4;
+
+/** The row counts kept for `cols` and `labelWidth`, made and moved to the front if need be. */
+function countsAt(
+  layout: LineLayout,
+  cols: number,
+  labelWidth: number,
+): Partial<Record<TimestampMode, number>> {
+  const at = layout.counts.findIndex((c) => c.cols === cols && c.labelWidth === labelWidth);
+  if (at === 0) {
+    return layout.counts[0]!.byMode;
+  }
+  const entry = at === -1 ? { cols, labelWidth, byMode: {} } : layout.counts.splice(at, 1)[0]!;
+  layout.counts.unshift(entry);
+  layout.counts.length = Math.min(layout.counts.length, COUNT_WIDTHS);
+  return entry.byMode;
+}
+
 function cappedIndent(layout: LineLayout, width: number): number {
   return Math.min(layout.indent, width - MIN_WRAP_WIDTH);
 }
@@ -119,19 +137,15 @@ export function countRows(
   labelWidth: number,
 ): number {
   const layout = layoutOf(line);
-  if (layout.cols !== cols || layout.labelWidth !== labelWidth) {
-    layout.cols = cols;
-    layout.labelWidth = labelWidth;
-    layout.counts = {};
-  }
-  let count = layout.counts[mode];
+  const byMode = countsAt(layout, cols, labelWidth);
+  let count = byMode[mode];
   if (count === undefined) {
     const width = wrapWidth(layout, cols, gutterWidth(line, layout, mode, labelWidth));
     count =
       width === null
         ? 1
         : countWrappedRows(line.text, layout.measure, width, cappedIndent(layout, width));
-    layout.counts[mode] = count;
+    byMode[mode] = count;
   }
   return count;
 }

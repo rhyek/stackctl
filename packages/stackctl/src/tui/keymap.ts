@@ -71,6 +71,8 @@ export interface KeyContext {
   filter: string;
   /** Set in commands mode. */
   menu: { customSelected: boolean; customText: string; appServices: number } | null;
+  /** Whether this screen may end the session: `false` in a web UI tab, which has no quit key. */
+  canQuit: boolean;
 }
 
 /** The modifier and named-key flags of a key press; Ink's `Key` satisfies it. */
@@ -488,6 +490,9 @@ export function matches(spec: KeySpec, input: string, key: KeyFlags): boolean {
 
 function applies(binding: KeyBinding, ctx: KeyContext): boolean {
   if (binding.mode !== ctx.mode) {
+    return false;
+  }
+  if (!ctx.canQuit && isQuit(binding)) {
     return false;
   }
   // While shutting down every key but Ctrl+C is ignored (run-screen §3.1.2).

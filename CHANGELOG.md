@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.15.0
+
+### Features
+
+- **A session can serve its terminal UI to a browser with `webui`**, routable through the
+  reverse proxy and embeddable in another page. See [docs/config/webui.md](docs/config/webui.md).
+
+### Fixes
+
+- **The terminal UI uses less CPU under a busy log**, however many lines it has buffered.
+- **A log scrolled back stays put once the buffer is full.**
+- **A malformed request to the control API no longer ends the session.**
+
 ## 0.14.0
 
 ### Features

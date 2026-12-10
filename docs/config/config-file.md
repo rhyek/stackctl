@@ -34,6 +34,7 @@ repo.
 | `infra`           | Databases, caches and other Docker Compose services. See [Infra](./infra.md).                       |
 | `session`         | `lifecycle`: the session's own [lifecycle hooks](./lifecycle.md). See [The session's hooks](#the-sessions-hooks). |
 | `reverseProxy`    | A dev reverse proxy with a hostname per service. See [Reverse proxy](./reverse-proxy.md).           |
+| `webui`           | The session's terminal UI in a browser. See [Web UI](./webui.md).                                   |
 | `urls`            | Workspace-wide footer links, not tied to a service. See [URLs and origins](./urls.md#links-in-the-footer). |
 | `tokens`          | Values of your own, handed to every callback. See [Tokens](#tokens).                                |
 | `apiPort`         | Pins the [control API](../reference/control-api.md)'s port. By default a free one is picked. A pinned port serves one profile's session at a time. |

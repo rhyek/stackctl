@@ -235,12 +235,18 @@ through `BottomChrome`, as above the run screen's footer.
 The perf core lives in two pure, unit-tested modules and the `useLogViewport` hook
 (`components/LogPane.tsx`).
 
-- **`log-window.ts` — `computeWindow(rowCounts, paneHeight, scrollOffset)`**: variable-height
-  virtualization anchored at the bottom. Given each line's rendered-row count, the pane height,
-  and how far the view is scrolled up (in rendered rows from the newest output), it returns just
-  the slice of lines that intersect the viewport, plus how many rows of the first/last line spill
-  past the edges (`topClip`/`bottomClip`). `windowRows(...)` flattens that slice into exactly the
-  on-screen rows, clipping the partially-visible ends.
+- **`log-window.ts` — `computeWindow(layout, paneHeight, scrollOffset)`**: variable-height
+  virtualization anchored at the bottom. Given where the lines' rendered rows fall (a `RowLayout`
+  of running totals), the pane height, and how far the view is scrolled up (in rendered rows from
+  the newest output), it returns just the slice of lines that intersect the viewport, plus how
+  many rows of the first/last line spill past the edges (`topClip`/`bottomClip`), found by binary
+  search. `windowRows(...)` flattens that slice into exactly the on-screen rows, clipping the
+  partially-visible ends.
+- **`RowIndex`** (also `log-window.ts`): a `RowLayout` kept up to date from one update to the
+  next. Lines leave a log from the front and arrive at its end, so `sync` drops the evicted ones
+  and counts only the new ones; a new `key` (width, or the source's layout epoch) counts every
+  line again. It also checks the lines still start and end where it left them, and counts afresh
+  when they don't.
 - **`scroll.ts`**: the scroll position (`offset`, rows from the bottom; `0` = following the newest
   output) and its transitions — `scroll`, `scrollToTop`, `scrollToBottom`, and `onContentResized`
   (keeps a scrolled-up view pinned to the same content as the buffer grows; stays following at the
@@ -249,13 +255,17 @@ The perf core lives in two pure, unit-tested modules and the `useLogViewport` ho
 `useLogViewport(source: LogSource, width, height)`:
 
 1. Subscribes to the source with `useSyncExternalStore` (snapshot = its `version`).
-2. Reads the filtered visible lines, gets each line's row count (`source.countRows`, memoized per
-   line and recomputed only when the width changes — and then **counted, not wrapped**; see
-   [Resizing](#resizing)), runs `computeWindow`, and materializes only the visible rows with
-   `source.wrapLineRows` and `windowRows` — **never more than `height` `<Text>` nodes**,
-   regardless of buffer size.
+2. Reads the filtered visible lines and syncs a `RowIndex` per timestamp layout to them, keyed
+   by the width and `source.getLayoutEpoch()`: an update costs the lines that arrived, not the
+   buffer. A line's row count comes from `source.countRows`, memoized per line and **counted, not
+   wrapped** (see [Resizing](#resizing)). It runs `computeWindow`, and materializes only the
+   visible rows with `source.wrapLineRows` and `windowRows` — **never more than `height`
+   `<Text>` nodes**, regardless of buffer size.
 3. Holds the scroll position and exposes `scrollLines` / `scrollPages` / `scrollToTop` /
-   `scrollToBottom`; pins a scrolled-up view through buffer growth via `onContentResized`.
+   `scrollToBottom`; pins a scrolled-up view via `onContentResized`, by the rows the `date`
+   `RowIndex` reports added at its end (`rowsAdded`), so the lines a full buffer drops from its
+   front meanwhile don't move it. After a full re-layout (`generation` moved) it can only use
+   the net change.
 
 `LogPane` itself is a dumb renderer: it draws the pre-windowed rows bottom-aligned
 (`justifyContent="flex-end"`, so newest sits just above the footer), each
@@ -265,7 +275,9 @@ The perf core lives in two pure, unit-tested modules and the `useLogViewport` ho
 
 - **The subscription.** `subscribe(listener)` + `getVersion()` back `useSyncExternalStore`. The
   version moves on every change, and listeners are flushed on a **microtask**, coalescing a burst
-  of appended lines into one re-render.
+  of appended lines into one re-render. A web UI tab's view is told at most every
+  `WEB_UPDATE_MS` (`RunScreen.tsx`, 100 ms), and Ink draws the tab no faster, since every frame
+  goes over the network.
 - **Bounded by bytes, not lines.** Each line costs `lineBytes(line)`: its text plus a fixed
   `LINE_OVERHEAD_BYTES` for the record, its slots and the layout the viewport caches for it. Over
   `DEFAULT_LOG_BYTES`, lines leave from the front in slices (a 64th of the budget at a time), so a
@@ -348,7 +360,8 @@ A resize reaches the screen in two steps, and both have to be cheap.
 
 Step 2 is where the cost is. `useLogViewport` needs the row count of **every** buffered line —
 the scroll offset, `hiddenAbove` and the selection's flat rows are all sums over the whole buffer
-— and a new width invalidates every memoized count at once. So `countRows` must not wrap a line
+— and a new width invalidates every memoized count at once, so the row indexes count every line
+again. So `countRows` must not wrap a line
 to count its rows: wrapping (`wrap-ansi` + `slice-ansi`, re-run for every row) costs about a
 thousand times what counting does, and over a full buffer it would turn one resize step into
 seconds. Instead (`wrap-rows.ts`):
@@ -625,6 +638,11 @@ with the TUI, and none of the Ink rendering.
   Ink.
 - `LogPane` renders at most `paneHeight` rows; keep the windowing (`computeWindow`/`windowRows`) as
   the single source of what's on screen.
+- **A log source's lines change only at their ends, unless its layout epoch moves.** The viewport's
+  `RowIndex` keeps row totals across updates on that promise. Anything that changes the visible
+  lines another way (a filter, a clear, a revealed or hidden entry) or changes their row counts (a
+  wider label) moves `LogSource.getLayoutEpoch()`. `components/log-viewport.spec.ts` checks the
+  viewport against a from-scratch count through all of them.
 - `countRows(line, cols, mode)` equals `wrapLineRows(line, cols, mode).length`, always. The count
   is worked out separately from the wrap (see [Resizing](#resizing)), so nothing but the specs
   holds the two together — and a count that is off by one shifts every row below it, in the
@@ -679,7 +697,7 @@ with the TUI, and none of the Ink rendering.
 | SGR mouse escapes + stdin-chunk decoder                   | `mouse.ts`                              |
 | Snapshot subscription                                     | `tui/use-session.ts`                    |
 | Viewport hook, drag-select hook, presentational pane      | `components/LogPane.tsx`                |
-| Virtualization math (`computeWindow`/`windowRows`)        | `log-window.ts`                         |
+| Virtualization math (`computeWindow`, `RowIndex`)         | `log-window.ts`                         |
 | Row counting and wrapping of a log line                   | `session/log-layout.ts`, `wrap-rows.ts` |
 | Buffer, filter, logfile, subscription                     | `session/log-store.ts`                  |
 | Output formatting into the store                          | `session/supervisor.ts`, `log-formatter.ts` |

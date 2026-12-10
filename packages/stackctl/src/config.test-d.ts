@@ -48,6 +48,8 @@ import {
   type ServiceRoute,
   type UrlEntry,
   type WorkspaceUrlsContext,
+  type ResolvedWebui,
+  type WebuiInput,
 } from './config';
 import type {
   BuildAddressOptionsSchema,
@@ -334,6 +336,77 @@ describe('key narrowing survives a config of nothing but callbacks', () => {
     });
     expectTypeOf(c.services.api.name).toEqualTypeOf<'api'>();
     expectTypeOf(c.services.lib.name).toEqualTypeOf<'lib'>();
+  });
+});
+
+describe('webui', () => {
+  test('a route may name the web UI once webui is set, `true` or an object', () => {
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      webui: true,
+      reverseProxy: { port: 4000, routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }] },
+      services: { api: { port: 3000 } },
+    });
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      tokens: { tld: 'test' },
+      webui: {
+        port: (ctx) => {
+          expectTypeOf(ctx.envs).toEqualTypeOf<ConfigContext['envs']>();
+          expectTypeOf(ctx.tokens.tld).toEqualTypeOf<'test'>();
+          return Number(ctx.envs.WEBUI_PORT);
+        },
+      },
+      reverseProxy: {
+        port: 4000,
+        routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }],
+      },
+      services: { api: { port: 3000 } },
+    });
+  });
+
+  test('the web UI is not a path target: it is served only at the root of a host', () => {
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      webui: true,
+      reverseProxy: {
+        port: 4000,
+        routes: [
+          // @ts-expect-error -- a path's target is a service, never the web UI (TS2322)
+          { subdomain: '*', paths: { '/ui/**': 'stackctl:webui', '/**': 'api' } },
+        ],
+      },
+      services: { api: { port: 3000 } },
+    });
+  });
+
+  test('without webui, a route naming the web UI does not compile', () => {
+    defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      reverseProxy: {
+        port: 4000,
+        routes: [
+          // @ts-expect-error -- "stackctl:webui" is not a service name without `webui` (TS2322)
+          { subdomain: 'stackctl', service: 'stackctl:webui' },
+        ],
+      },
+      services: { api: { port: 3000 } },
+    });
+  });
+
+  test('the option and its resolved form', () => {
+    type Opts = DefineConfigOptions<TokenRecord, Record<string, unknown>, string, 'rootDir'>;
+    expectTypeOf<Opts['webui']>().toEqualTypeOf<true | WebuiInput | undefined>();
+    expectTypeOf<WebuiInput['allowedOrigins']>().toEqualTypeOf<string[] | undefined>();
+    const config = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      webui: { port: 4100 },
+      services: { api: {} },
+    });
+    expectTypeOf(config.webui).toEqualTypeOf<ResolvedWebui | undefined>();
+    expectTypeOf<ResolvedWebui['port']>().toEqualTypeOf<number | null>();
+    // Narrowing on the port gives the reason it has none.
+    expectTypeOf<Extract<ResolvedWebui, { port: null }>['portError']>().toEqualTypeOf<string>();
   });
 });
 

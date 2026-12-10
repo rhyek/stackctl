@@ -1199,8 +1199,9 @@ describe('output through the formatter', () => {
       'second',
     ]);
     // The filter shows or hides the entry whole: a match on its first line shows the rest.
-    t.logs.applyFilter({ text: 'header x' });
-    expect(t.logs.getVisibleLines().map((l) => stripAnsi(l.text))).toEqual([
+    const view = t.logs.createView();
+    view.applyFilter({ text: 'header x' });
+    expect(view.getVisibleLines().map((l) => stripAnsi(l.text))).toEqual([
       'header x',
       'first',
       'second',
@@ -1212,8 +1213,9 @@ describe('output through the formatter', () => {
     t.proc('api').line('Error: boom');
     t.proc('api').line('    at main (api.js:1:1)');
     t.proc('api').line('next');
-    t.logs.applyFilter({ text: 'boom' });
-    expect(t.logs.getVisibleLines().map((l) => stripAnsi(l.text))).toEqual([
+    const view = t.logs.createView();
+    view.applyFilter({ text: 'boom' });
+    expect(view.getVisibleLines().map((l) => stripAnsi(l.text))).toEqual([
       'Error: boom',
       '    at main (api.js:1:1)',
     ]);

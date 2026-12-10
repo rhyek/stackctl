@@ -7,7 +7,7 @@ during development. You describe your services once, in a small typed config fil
 starts the ones you pick and the services they need, brings up their infrastructure, loads
 their environment, and shows it all in one place.
 
-![stackctl's terminal UI running the example monorepo](https://raw.githubusercontent.com/rhyek/stackctl/main/docs/public/demo-1795714228.gif)
+![stackctl's terminal UI running the example monorepo](https://raw.githubusercontent.com/rhyek/stackctl/main/docs/public/demo-1796879199.gif)
 
 **Documentation: [stackctl.dev](https://stackctl.dev)**
 
@@ -22,6 +22,8 @@ their environment, and shows it all in one place.
   the footer. Drive it with the keyboard or the mouse.
 - **Readable JSON logs.** Log JSON in every environment: each line is shown as a colored
   `[LEVEL] message` with its fields listed below it, nested ones and stack traces included.
+- **The terminal UI in a browser.** The same screen in a browser tab, or embedded in your own
+  dashboard, with its own scroll and filter per tab.
 - **Built for coding agents.** A headless mode, a localhost control API, an installable skill
   and `llms.txt`.
 - **Infra included.** Point it at your `docker-compose.yaml`: databases and brokers come up,

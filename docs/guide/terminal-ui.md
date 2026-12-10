@@ -13,7 +13,7 @@ screen with their combined log. Everything in it works with the keyboard or the 
 
 ## Choosing services
 
-<llm-exclude><TerminalPlayer src="/casts/picker-1795714260.cast" label="The service picker: picking the frontend selects the backend it needs, then the list is filtered" /></llm-exclude>
+<llm-exclude><TerminalPlayer src="/casts/picker-1796879231.cast" label="The service picker: picking the frontend selects the backend it needs, then the list is filtered" /></llm-exclude>
 <llm-only>
 
 ```text
@@ -44,13 +44,13 @@ reuse the saved selection.
 
 The log fills the screen, above a footer:
 
-<llm-exclude><TerminalPlayer src="/casts/run-screen-1795714290.cast" label="The run screen: the focus moves across the services in the footer, then the backend restarts" /></llm-exclude>
+<llm-exclude><TerminalPlayer src="/casts/run-screen-1796879259.cast" label="The run screen: the focus moves across the services in the footer, then the backend restarts" /></llm-exclude>
 <llm-only>
 
 ```text
 ── example ⎇ main ────────────────────────────────────────────────────────
-❯ ● backend 57M  ● frontend 228M  ● worker 25M
-infra: ● db 26M  ● mail 12M
+❯ ● backend 63M  ● frontend 238M  ● worker 25M
+infra: ● db 25M  ● mail 17M
 ← → select  r restart  s stop  m commands
 logs: / filter  c clear  │  ^c quit
 Home page ↗
@@ -115,3 +115,6 @@ service's environment, and `esc` closes the menu.
 
 The UI needs a TTY. In a script, a CI job or an agent's shell, use
 [`--headless`](../reference/cli.md#stackctl-start), which streams the same log to stdout.
+
+To use the run screen from a browser, of a headless session or from another machine, set
+[`webui`](../config/webui.md).

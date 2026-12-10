@@ -26,9 +26,9 @@ const BEL = String.fromCharCode(7);
 const OSC52_MAX_BASE64 = 100_000;
 
 /** The OSC 52 clipboard-set sequence for `text`, or null when it's too large to send safely. */
-export function osc52(text: string): string | null {
+export function osc52(text: string, maxBase64 = OSC52_MAX_BASE64): string | null {
   const base64 = Buffer.from(text, 'utf8').toString('base64');
-  if (base64.length > OSC52_MAX_BASE64) {
+  if (base64.length > maxBase64) {
     return null;
   }
   return `${ESC}]52;c;${base64}${BEL}`;
@@ -80,28 +80,35 @@ function isRemoteSession(): boolean {
  * Locally, uses the native clipboard command only (no OSC 52, so no terminal
  * clipboard-access prompt), falling back to OSC 52 (via `write`, default stdout)
  * only if no native binary is available. Over SSH, uses OSC 52 directly, since
- * that's what reaches the user's local terminal.
+ * that's what reaches the user's local terminal. With `native: false` it always uses OSC 52:
+ * for a screen whose terminal is elsewhere (a web UI tab), where this machine's clipboard is the
+ * wrong one, and `maxBase64` raises the size it sends (`OSC52_MAX_BASE64` unless given).
+ *
+ * Returns `false` when it knows nothing was copied: an OSC 52 copy too large to send. A native
+ * copy is best-effort and answers `true`.
  */
 export function copyToClipboard(
   text: string,
   write: (data: string) => void = (data) => void process.stdout.write(data),
-): void {
+  opts: { native?: boolean; maxBase64?: number } = {},
+): boolean {
   if (text.length === 0) {
-    return;
+    return true;
   }
   const writeOsc52 = () => {
-    const sequence = osc52(text);
+    const sequence = osc52(text, opts.maxBase64);
     if (sequence) {
       write(sequence);
     }
+    return sequence !== null;
   };
-  if (isRemoteSession()) {
-    writeOsc52();
-    return;
+  if (opts.native === false || isRemoteSession()) {
+    return writeOsc52();
   }
   void copyViaNativeCommand(text).then((ok) => {
     if (!ok) {
       writeOsc52();
     }
   });
+  return true;
 }

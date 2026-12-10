@@ -1,4 +1,6 @@
+import chalk from 'chalk';
 import { currentProfile } from '../env-base';
+import { stripAnsi } from '../format';
 import { createInfraReporter } from '../infra/report';
 import type { LogStore } from './log-store';
 import type { Session } from './session';
@@ -25,15 +27,17 @@ export interface HeadlessPrinter {
  * Prints a session's log as it is appended: each line's rows in `date` mode at stdout's width
  * (120 piped), one write per line, error lines on stderr. With `echo` off only stackctl's own
  * `[stackctl]` lines are printed (the takeover's messages, a startup failure); everything else is
- * in the logfile.
+ * in the logfile. With `plain`, every line is printed without its color codes.
  */
 export function createHeadlessPrinter(opts: {
   logs: LogStore;
   echo: boolean;
+  plain?: boolean;
   stdout?: Output;
   stderr?: Output;
 }): HeadlessPrinter {
   const { logs, echo } = opts;
+  const print = opts.plain ? stripAnsi : (text: string) => text;
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
   // The id of the next line to print. Headless sets no filter, so the visible lines are the buffer.
@@ -49,7 +53,7 @@ export function createHeadlessPrinter(opts: {
         continue;
       }
       const rows = logs.wrapLineRows(line, cols, 'date').map((row) => row.text);
-      (line.isError ? stderr : stdout).write(`${rows.join('\n')}\n`);
+      (line.isError ? stderr : stdout).write(print(`${rows.join('\n')}\n`));
     }
   };
   const unsubscribe = logs.subscribe(flush);
@@ -57,7 +61,7 @@ export function createHeadlessPrinter(opts: {
     flush,
     write(line) {
       flush();
-      stdout.write(`${line}\n`);
+      stdout.write(print(`${line}\n`));
     },
     dispose() {
       unsubscribe();
@@ -87,6 +91,8 @@ export async function runHeadless(
   session: Session,
   opts: {
     echo: boolean;
+    /** Whether the session serves the web UI. */
+    webui?: boolean;
     exit?: (code: number) => void;
     stdout?: Output;
     stderr?: Output;
@@ -94,7 +100,14 @@ export async function runHeadless(
 ): Promise<void> {
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
-  const printer = createHeadlessPrinter({ logs: session.logs, echo: opts.echo, stdout, stderr });
+  // The web UI's tabs are this session's only screens, and a browser's terminal draws truecolor
+  // whatever stdout is. The color level is the process's, read from stdout at startup: with none
+  // there, it is raised for the tabs, and the printed log keeps to stdout's by leaving it out.
+  const plain = opts.webui === true && chalk.level === 0;
+  if (plain) {
+    chalk.level = 3;
+  }
+  const printer = createHeadlessPrinter({ logs: session.logs, echo: opts.echo, plain, stdout, stderr }); // oxfmt-ignore
   // infra/report.ts's status lines, untimestamped, printed in order with the log's lines; infra's
   // output lines are in the log.
   const reporter = createInfraReporter({

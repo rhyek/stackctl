@@ -15,7 +15,6 @@ import {
   startDevReverseProxy,
   routesFromConfig,
   globMatcher,
-  pathnameOf,
   type DevReverseProxyEntry,
   type DevReverseProxyEntryTarget,
   type DevReverseProxyManager,
@@ -566,7 +565,7 @@ describe('routing by path', () => {
   });
 });
 
-describe('globMatcher and pathnameOf', () => {
+describe('globMatcher', () => {
   test('`/x/**` matches `/x`, `/x/` and everything under it, never `/xy`', () => {
     const api = globMatcher('/api/**');
     expect(api('/api')).toBe(true);
@@ -583,14 +582,6 @@ describe('globMatcher and pathnameOf', () => {
     expect(globMatcher('/docs/*')('/docs/a')).toBe(true);
     expect(globMatcher('/docs/*')('/docs/a/b')).toBe(false);
     expect(globMatcher('/assets/*.js')('/assets/app.js')).toBe(true);
-  });
-
-  test('take the path of an origin-form or absolute-form target, without its query', () => {
-    expect(pathnameOf('/docs?x=1')).toBe('/docs');
-    expect(pathnameOf('/docs#top')).toBe('/docs');
-    expect(pathnameOf(`http://${ROOT}/docs/x?y`)).toBe('/docs/x');
-    expect(pathnameOf(undefined)).toBe('/');
-    expect(pathnameOf('*')).toBe('/');
   });
 });
 
@@ -1467,6 +1458,60 @@ describe('h2c (HTTP/2 without TLS) on the same port', () => {
   });
 });
 
+describe('the web UI', () => {
+  const webuiRoute = (host: string, port: number): DevReverseProxyEntry => ({
+    subdomain: [subdomainOf(host)],
+    target: { kind: 'webui', port },
+  });
+
+  test('forwards at once: before the session attaches, and before the infra is ready', async () => {
+    const ui = await upstream('webui');
+    const proxy = await proxyFor([webuiRoute(`stackctl.${ROOT}`, ui.port)]);
+    const reply = await request(proxy.port, `stackctl.${ROOT}`, { path: '/' });
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toMatchObject({ upstream: 'webui', host: `stackctl.${ROOT}` });
+  });
+
+  test('carries its websocket through, before the infra is ready', async () => {
+    const ui = await upstream('webui');
+    const proxy = await proxyFor([webuiRoute(`stackctl.${ROOT}`, ui.port)]);
+    proxy.bindSession(stubManager());
+    const { res } = await upgrade(proxy.port, `stackctl.${ROOT}`);
+    expect(res.statusCode).toBe(101);
+    expect(res.headers['x-upstream']).toBe('webui');
+  });
+
+  test('is linked on the 404 page', async () => {
+    const ui = await upstream('webui');
+    const proxy = await proxyFor([webuiRoute(`stackctl.${ROOT}`, ui.port)]);
+    const reply = await request(proxy.port, `nothing.${ROOT}`, {
+      headers: { accept: 'text/html' },
+    });
+    expect(reply.status).toBe(404);
+    expect(reply.body).toContain(`stackctl.${ROOT}`);
+  });
+
+  test('is named as the stackctl web UI when it does not answer', async () => {
+    const closed = net.createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const port = (closed.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const proxy = await proxyFor([webuiRoute(`stackctl.${ROOT}`, port)]);
+    const reply = await request(proxy.port, `stackctl.${ROOT}`, {
+      headers: { accept: 'application/json' },
+    });
+    expect(reply.status).toBe(502);
+    expect(reply.body).toContain(`the stackctl web UI is not answering on port ${String(port)}`);
+    expect(JSON.parse(reply.body)).toMatchObject({ webui: true, port });
+    // A page that waits for it, as for a service: the web UI starts with the session.
+    const page = await request(proxy.port, `stackctl.${ROOT}`, {
+      headers: { accept: 'text/html' },
+    });
+    expect(page.headers.refresh).toBe('1');
+    expect(page.body).toContain('The session may still be starting, or not running.');
+  });
+});
+
 describe('websockets', () => {
   test('echoes through a raw upgrade on both sides', async () => {
     const web = await upstream('web');
@@ -2153,6 +2198,22 @@ describe('routesFromConfig', () => {
           { glob: '/**', target: { kind: 'package', package: 'api', port: 3001, hasHealthcheck: false } }, // oxfmt-ignore
         ],
       },
+    ]);
+  });
+
+  test("resolves the web UI's name to its port", () => {
+    const config = defineConfig({
+      serviceDefaults: { rootDir: 'packages' },
+      webui: { port: 4100 },
+      reverseProxy: {
+        port: 4000,
+        publicAddress: { domain: ROOT, scheme: 'http', port: 4000 },
+        routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }],
+      },
+      services: { web: { port: 3000 } },
+    });
+    expect(routesFromConfig(config)).toEqual([
+      { subdomain: ['stackctl'], target: { kind: 'webui', port: 4100 } },
     ]);
   });
 

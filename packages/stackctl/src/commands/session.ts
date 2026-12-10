@@ -93,7 +93,7 @@ export async function runDevSession(
       detached,
     });
     // A forked session's output is in its log; its parent has no screen to stream it to.
-    await runHeadless(session, { echo: !forked });
+    await runHeadless(session, { echo: !forked, webui: getLoadedConfig()?.webui !== undefined });
     return;
   }
 

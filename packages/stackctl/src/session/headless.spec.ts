@@ -234,6 +234,46 @@ describe('the headless printer', () => {
     expect(stderr.text).toBe('2026-11-08 09:04:50 [stackctl] [ERROR] port held\n');
   });
 
+  describe('with the web UI', () => {
+    const ESC = '\x1b[';
+    async function runWith(webui: boolean) {
+      const stdout = sink();
+      const stderr = sink();
+      const { session } = setup({
+        createProcess: (o) => new StubProcess(o, ['todo api listening on http://localhost:3001']),
+      });
+      const run = runHeadless(session, { echo: true, webui, stdout, stderr, exit: () => {} });
+      await vi.waitFor(() => expect(stdout.text).toContain('todo api listening'));
+      const line = session.logs.getVisibleLines().at(-1)!;
+      const tabRow = session.logs.wrapLineRows(line, 100, 'date')[0]!.text;
+      const levelWhileRunning = chalk.level;
+      await session.shutdown('signal');
+      await run;
+      return { stdout: stdout.text, tabRow, levelWhileRunning };
+    }
+
+    test('its tabs are drawn in full color, and the printed log stays plain', async () => {
+      const r = await runWith(true);
+      expect(r.levelWhileRunning).toBe(3);
+      expect(r.tabRow).toContain(ESC);
+      expect(r.stdout).not.toContain(ESC);
+      expect(unstamped(r.stdout)).toContain('<stamp> [backend ] todo api listening');
+    });
+
+    test('a stdout that has color keeps its level, and prints in it', async () => {
+      chalk.level = 1;
+      const r = await runWith(true);
+      expect(r.levelWhileRunning).toBe(1);
+      expect(r.stdout).toContain(ESC);
+    });
+
+    test('without it, nothing changes', async () => {
+      const r = await runWith(false);
+      expect(r.levelWhileRunning).toBe(0);
+      expect(r.tabRow).not.toContain(ESC);
+    });
+  });
+
   test('a startup failure in headless exits 1 after printing it', async () => {
     const stdout = sink();
     const stderr = sink();

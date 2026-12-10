@@ -25,15 +25,22 @@ function fakeSession(over: Partial<Record<string, unknown>> = {}) {
       calls.push(`infra ${action} ${name} by ${by.key}`);
       return 'busy';
     }),
-    clearLog: vi.fn(() => calls.push('clear')),
     ...over,
   };
   return { session: session as unknown as Session, calls, errors };
 }
 
-function deps(session: Session, calls: string[]): ActionDeps {
+function deps(
+  session: Session,
+  calls: string[],
+  view: ActionDeps['view'] = {
+    applyFilter: (filter) => calls.push(`filter ${JSON.stringify(filter)}`),
+    clear: () => calls.push('clear'),
+  },
+): ActionDeps {
   return {
     session,
+    view,
     toasts: { notify: () => 1, dismiss: () => {}, dismissNewestSticky: () => false },
     selection: { clear: () => false, flashCopy: () => {} },
     viewport: { scrollPages: () => {}, scrollToTop: () => {}, scrollToBottom: () => {} },
@@ -77,20 +84,32 @@ describe('guard', () => {
 });
 
 describe('runEffects', () => {
+  test("filter and clear go to the screen's own view, not the session", () => {
+    const { session, calls } = fakeSession();
+    runEffects(
+      [{ type: 'filter', filter: 'api' }, { type: 'filter', filter: '  ' }, { type: 'clear-log' }],
+      deps(session, calls),
+    );
+    expect(calls).toEqual(['filter {"text":"api"}', 'filter null', 'clear']);
+  });
+
   test('a failing effect is logged and the next one still runs', async () => {
     const { session, calls, errors } = fakeSession({
       runPackage: () => Promise.reject(new Error('gone')),
-      clearLog: () => {
+    });
+    const view = {
+      applyFilter: () => {},
+      clear: () => {
         throw new Error('full disk');
       },
-    });
+    };
     runEffects(
       [
         { type: 'restart', entry: { kind: 'app', name: 'api' } },
         { type: 'clear-log' },
         { type: 'stop', entry: { kind: 'infra', name: 'db' } },
       ],
-      deps(session, calls),
+      deps(session, calls, view),
     );
     await settle();
     expect(calls).toEqual(['infra stop db by s']);

@@ -271,6 +271,15 @@ export const ReverseProxySchema = v.strictObject({
   ),
 });
 
+// The session's web UI: `true`, or its options. `defineConfig` resolves the `port` callback.
+export const WebuiSchema = v.union([
+  v.literal(true),
+  v.strictObject({
+    port: v.optional(v.union([finiteNumber(), callback<(ctx: ConfigContext) => number>()])),
+    allowedOrigins: v.optional(v.array(v.string())),
+  }),
+]);
+
 // Strict throughout: a misspelled callback (`onReady`) must be an error, not a silently ignored key.
 export const InfraServiceSchema = v.strictObject({
   // A literal, or a callback `defineConfig` resolves to a boolean while the config loads.
@@ -356,6 +365,7 @@ export const DefineConfigSchema = v.strictObject({
   serviceDefaults: v.optional(ServiceDefaultsSchema),
   urls: v.optional(UrlsSchema),
   reverseProxy: v.optional(ReverseProxySchema),
+  webui: v.optional(WebuiSchema),
   infra: v.optional(InfraSchema),
   session: v.optional(SessionSchema),
   workspaceDir: v.optional(v.string()),

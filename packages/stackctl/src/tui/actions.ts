@@ -2,6 +2,7 @@ import type { DragSelection, LogViewport } from '../components/LogPane';
 import type { Toasts } from '../components/ToastStack';
 import { errorMessage } from '../errors';
 import type { EventBy } from '../event-log';
+import type { LogView } from '../session/log-view';
 import type { Session } from '../session/session';
 import type { Effect, EntryKey } from './ui-state';
 
@@ -20,6 +21,8 @@ export interface ConfirmToasts {
 
 export interface ActionDeps {
   session: Session;
+  /** The screen's own view of the log: what its filter and clear act on. */
+  view: Pick<LogView, 'applyFilter' | 'clear'>;
   toasts: Pick<Toasts, 'notify' | 'dismiss' | 'dismissNewestSticky'>;
   selection: Pick<DragSelection, 'clear' | 'flashCopy'>;
   viewport: Pick<LogViewport, 'scrollPages' | 'scrollToTop' | 'scrollToBottom'>;
@@ -89,7 +92,7 @@ function describe(effect: Effect): string {
 }
 
 function runOne(effect: Effect, deps: ActionDeps): unknown {
-  const { session, toasts, selection, viewport, confirmToasts } = deps;
+  const { session, view, toasts, selection, viewport, confirmToasts } = deps;
   switch (effect.type) {
     case 'arm':
       if (effect.kind === 'quit') {
@@ -136,7 +139,7 @@ function runOne(effect: Effect, deps: ActionDeps): unknown {
     case 'reset-infra':
       return session.runInfra(effect.target, 'reset', byKey('R'));
     case 'filter':
-      session.applyFilter(effect.filter);
+      view.applyFilter(effect.filter.trim() === '' ? null : { text: effect.filter });
       // The rows reflow, so a selection would point at other text.
       selection.clear();
       toasts.notify({
@@ -152,7 +155,7 @@ function runOne(effect: Effect, deps: ActionDeps): unknown {
       return;
     case 'clear-log':
       selection.clear();
-      session.clearLog();
+      view.clear();
       return;
     case 'scroll':
       switch (effect.to) {

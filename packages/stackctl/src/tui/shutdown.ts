@@ -61,9 +61,14 @@ export function useShutdown(
   stdout: NodeJS.WritableStream,
   /** How the process ends without Ink: {@link hardExit} unless given (specs). */
   endProcess: (code: number) => void = hardExit,
+  /** `false` for a screen that doesn't own the session (a web UI tab): it then does nothing. */
+  enabled = true,
 ): void {
   const { exit } = useApp();
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     let released = false;
     const release = () => {
       if (!released && session.getSnapshot().phase === 'stopping') {
@@ -88,5 +93,5 @@ export function useShutdown(
       live = false;
       unsubscribe();
     };
-  }, [session, stdout, exit, endProcess]);
+  }, [session, stdout, exit, endProcess, enabled]);
 }

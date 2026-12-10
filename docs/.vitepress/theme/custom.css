@@ -42,3 +42,36 @@
   --vp-c-brand-3: #15803d;
   --vp-c-brand-soft: rgba(74, 222, 128, 0.14);
 }
+
+/*
+ * The home page's feature cards: the icon and the feature's name side by side, then the text below
+ * both, opening with a subtitle (a `.feature-subtitle`) where the card has one.
+ */
+.VPFeature .box {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-auto-rows: min-content;
+  align-items: center;
+  column-gap: 14px;
+}
+
+.VPFeature .box > .icon {
+  margin-bottom: 0;
+}
+
+.VPFeature .box > .details,
+.VPFeature .box > .link-text {
+  grid-column: 1 / -1;
+}
+
+.VPFeature .box > .details {
+  padding-top: 16px;
+}
+
+.VPFeature .feature-subtitle {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}

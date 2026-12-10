@@ -70,6 +70,8 @@ export interface FooterOptions {
   /** The menu's scripts by app service, as `UiContext.commands`; the footer reads it only so its
    * key context matches the screen's. */
   commands?: Readonly<Record<string, readonly string[]>>;
+  /** Whether the screen may end the session; it may when left out. A web UI tab can't. */
+  canQuit?: boolean;
 }
 
 export interface MenuLayout {
@@ -94,6 +96,8 @@ export interface MenuOptions {
   rects: readonly ItemRect[];
   /** The screen rows above the footer; the list scrolls inside the box when it can't fit. */
   maxRows?: number;
+  /** Whether the screen may end the session; it may when left out. A web UI tab can't. */
+  canQuit?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +612,7 @@ function uiContext(
   snapshot: SessionSnapshot,
   entries: Entry[],
   commands: UiContext['commands'] = {},
+  canQuit = true,
 ): UiContext {
   return {
     phase: snapshot.phase,
@@ -616,6 +621,7 @@ function uiContext(
     commands,
     hasSelection: false,
     hasStickyToast: false,
+    canQuit,
   };
 }
 
@@ -631,7 +637,7 @@ export function footerLayout(
   opts: FooterOptions = {},
 ): FooterLayout {
   const entries = entriesOf(snapshot);
-  const ctx = uiContext(snapshot, entries, opts.commands);
+  const ctx = uiContext(snapshot, entries, opts.commands, opts.canQuit);
   const focusAt = focusIndex(ui, ctx);
   const kc = keyContext(ui, ctx);
 
@@ -685,7 +691,7 @@ export function menuLayout(
   opts: MenuOptions,
 ): MenuLayout | null {
   const entries = entriesOf(snapshot);
-  const ctx = uiContext(snapshot, entries, opts.commands);
+  const ctx = uiContext(snapshot, entries, opts.commands, opts.canQuit);
   const at = focusIndex(ui, ctx);
   const kc = keyContext(ui, ctx);
   if (ui.mode !== 'commands' || !ui.menu || at === null || kc.focused?.kind !== 'app') {

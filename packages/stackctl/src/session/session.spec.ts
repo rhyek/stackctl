@@ -40,6 +40,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The web UI's own loader, where a test lets the session use it: the module it would load is a
+// stand-in whose server starts nothing.
+const production = vi.hoisted(() => ({
+  importInkInProduction: vi.fn(() =>
+    Promise.resolve({
+      startWebuiServer: (o: { port: number }) =>
+        Promise.resolve({ port: o.port, close: () => Promise.resolve() }),
+    }),
+  ),
+}));
+vi.mock('../render-app-production', () => production);
+
 let nextPid = 910_000;
 
 /** A process that runs only in the test. A stop ends it at once, unless the test holds stops. */
@@ -142,6 +154,8 @@ function setup(opts: {
   detached?: boolean;
   /** The config's `apiPort`: a pinned control port. */
   apiPort?: number;
+  /** The config's `webui`, as written. */
+  webui?: unknown;
 }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stackctl-session-')));
   for (const name of Object.keys(opts.services)) {
@@ -159,6 +173,7 @@ function setup(opts: {
     ...(opts.infra ? { infra: opts.infra } : {}),
     ...(opts.session ? { session: opts.session } : {}),
     ...(opts.apiPort === undefined ? {} : { apiPort: opts.apiPort }),
+    ...(opts.webui === undefined ? {} : { webui: opts.webui }),
   } as unknown as Parameters<typeof defineConfig>[0]);
   const all = Object.values(config.services) as AnyServiceConfig[];
   const selected = all.filter((s) =>
@@ -219,7 +234,34 @@ function setup(opts: {
       return Promise.resolve();
     },
   };
+  const webui = {
+    port: 0,
+    /** What the session started it with. */
+    started: null as {
+      port: number;
+      session: unknown;
+      allowedOrigins: readonly string[];
+      domains: readonly string[];
+    } | null,
+    closed: false,
+    /** Whether the control server was still open when the web UI closed. */
+    closedBeforeServer: null as boolean | null,
+    /** Whether the proxy was still open when the web UI closed: its tabs may be reached through it. */
+    closedBeforeProxy: null as boolean | null,
+    close() {
+      this.closed = true;
+      this.closedBeforeServer = !server.closed;
+      this.closedBeforeProxy = !proxy.closed;
+      return Promise.resolve();
+    },
+  };
   const seams: SessionSeams = {
+    startWebui: (o) => {
+      order.push('webui');
+      webui.started = o;
+      webui.port = o.port;
+      return Promise.resolve(webui);
+    },
     acquire: (onStatus) => {
       order.push('takeover');
       onStatus('freeing dev ports');
@@ -281,6 +323,7 @@ function setup(opts: {
     procs,
     proxy,
     server,
+    webui,
     signalled,
     progress,
     closedCode: () => closedCode,
@@ -316,6 +359,77 @@ describe('startup', () => {
       '[api     ] started',
       '[web     ] started',
     ]);
+  });
+
+  test('with webui, the web UI starts after the control server, before infra', async () => {
+    const t = setup({
+      services: { api: {} },
+      webui: { port: 4100, allowedOrigins: ['https://console.example.dev'] },
+    });
+    await t.session.start();
+    await until(() => expect(t.procs).toHaveLength(1));
+    expect(t.order).toEqual([
+      'takeover',
+      'proxy',
+      'control server',
+      'webui',
+      'infra',
+      'markInfraReady',
+      'spawn api',
+    ]);
+    expect(t.webui.started).toEqual({
+      port: 4100,
+      session: t.session,
+      allowedOrigins: ['https://console.example.dev'],
+      domains: [],
+    });
+  });
+
+  test('the web UI loads as the terminal UI does, with React in its production build', async () => {
+    production.importInkInProduction.mockClear();
+    const t = setup({
+      services: { api: {} },
+      webui: { port: 4100 },
+      seams: { startWebui: undefined },
+    });
+    await t.session.start();
+    await until(() => expect(t.procs).toHaveLength(1));
+    expect(production.importInkInProduction).toHaveBeenCalledTimes(1);
+  });
+
+  test('without webui, no web UI starts', async () => {
+    const t = setup({ services: { api: {} } });
+    await t.session.start();
+    await until(() => expect(t.procs).toHaveLength(1));
+    expect(t.order).not.toContain('webui');
+  });
+
+  test('a web UI port it cannot settle fails the start, naming why', async () => {
+    const before = process.env.STACKCTL_WEBUI_PORT;
+    delete process.env.STACKCTL_WEBUI_PORT;
+    try {
+      const t = setup({ services: { api: {} }, webui: true });
+      await t.session.start();
+      expect(t.session.getSnapshot().failure?.message).toMatch(/webui\.port.*STACKCTL_WEBUI_PORT/s);
+      expect(t.order).not.toContain('webui');
+      expect(t.order).not.toContain('infra');
+      await t.session.shutdown('startup-failed');
+      expect(await t.session.closed).toBe(1);
+    } finally {
+      if (before !== undefined) {
+        process.env.STACKCTL_WEBUI_PORT = before;
+      }
+    }
+  });
+
+  test('the shutdown closes the web UI, before the proxy and the control server', async () => {
+    const t = setup({ services: { api: {} }, webui: { port: 4100 } });
+    await t.session.start();
+    await until(() => expect(t.procs).toHaveLength(1));
+    await t.session.shutdown('user');
+    expect(t.webui.closed).toBe(true);
+    expect(t.webui.closedBeforeServer).toBe(true);
+    expect(t.webui.closedBeforeProxy).toBe(true);
   });
 
   test('each dep not picked gets a line saying why it runs', async () => {
@@ -2187,22 +2301,15 @@ describe("the run screen's session", () => {
     expect(t.session.getSnapshot().workspace.branch).toBe('main');
   });
 
-  test('clear, filter and one-offs pass through', async () => {
+  test('one-offs pass through', async () => {
     const t = setup({ services: { api: {}, web: {} } });
     await t.session.start();
     await until(() => expect(t.procs).toHaveLength(2));
 
-    t.session.applyFilter('web');
-    expect(t.lines()).toEqual(['[web     ] started']);
-    t.session.applyFilter('  ');
-    expect(t.lines()).toContain('[api     ] started');
-    t.session.clearLog();
-    expect(t.lines()).toEqual([]);
-
     void t.session.runOneOff('api', { shell: 'echo hi' }, BY);
     await until(() => expect(t.procs).toHaveLength(3));
     expect(t.procs[2]!.opts).toMatchObject({ name: 'api', command: 'echo hi' });
-    expect(t.lines()).toEqual(['[api     ] ▶ running: echo hi']);
+    expect(t.lines()).toContain('[api     ] ▶ running: echo hi');
     expect(t.session.commands).toBe(t.plan.menuCommands);
   });
 

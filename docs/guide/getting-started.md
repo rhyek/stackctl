@@ -120,21 +120,21 @@ pnpm stackctl   # or its short alias: pnpm sctl
 Pick the services to run, press `⏎`, and the [terminal UI](./terminal-ui.md) takes over: one
 combined log, with every service's state in the footer.
 
-<llm-exclude><TerminalPlayer src="/casts/getting-started-1795714308.cast" label="The run screen: the services' combined log, and the footer with each service's state, the keys and the links." still /></llm-exclude>
+<llm-exclude><TerminalPlayer src="/casts/getting-started-1796879278.cast" label="The run screen: the services' combined log, and the footer with each service's state, the keys and the links." still /></llm-exclude>
 <llm-only>
 
 ```text
-             ↑ 16 older lines — press Home to jump to oldest
-11:31:34 [backend   ] todos API at http://api.localhost:21050/todos
-11:31:34 [frontend  ] backend ready, starting...
-11:31:34 [frontend  ] started
-11:31:35 [frontend  ]   VITE v8.3.5  ready in 653 ms
-11:31:35 [frontend  ]   ➜  Local:   http://localhost:21060/
-11:31:35 [frontend  ]   ➜  Network: use --host to expose
-11:31:35 [frontend  ] 11:31:35 AM [vite] (ssr) connected.
+             ↑ 17 older lines — press Home to jump to oldest
+23:07:43 [backend   ] todos API at http://api.localhost:21050/todos
+23:07:43 [frontend  ] backend ready, starting...
+23:07:43 [frontend  ] started
+23:07:44 [frontend  ]   VITE v8.3.5  ready in 685 ms
+23:07:44 [frontend  ]   ➜  Local:   http://localhost:21060/
+23:07:44 [frontend  ]   ➜  Network: use --host to expose
+23:07:45 [frontend  ] 11:07:45 PM [vite] (ssr) connected.
 ── example ⎇ main ────────────────────────────────────────────────────────
-❯ ● backend 53M  ● frontend 228M
-infra: ● db 25M  ● mail 13M
+❯ ● backend 63M  ● frontend 230M
+infra: ● db 23M  ● mail 17M
 ← → select  r restart  s stop  m commands
 logs: / filter  c clear  │  ^c quit
 Home page ↗

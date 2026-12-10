@@ -71,7 +71,7 @@ function App({ initial, picker, open, fail }: AppProps): React.ReactElement | nu
   );
 
   if (session) {
-    return <RunScreen session={session} />;
+    return <RunScreen session={session} host="terminal" />;
   }
   if (!picker) {
     return null;

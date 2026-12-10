@@ -4,8 +4,9 @@ import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import picomatch from 'picomatch/posix.js';
 import type { Config, ResolvedReverseProxyRoute } from './config';
-import { infraServicesOf } from './config';
+import { WEBUI_ROUTE, infraServicesOf } from './config';
 import type { ProxyTls } from './dev-tls';
+import { pathnameOf } from './request-path';
 import { CONFIG_CHANGE_NOTE, restartCommand } from './retry-advice';
 import { routeHosts } from './route-hosts';
 import { createUpstreamPool, isBodyless } from './upstream-pool';
@@ -49,6 +50,10 @@ export type DevReverseProxyTarget = {
       kind: 'service';
       /** The infra service this route goes to. */
       service: string;
+    }
+  | {
+      /** The session's web UI: forwarded at once, whatever the session's state. */
+      kind: 'webui';
     }
 );
 
@@ -102,30 +107,19 @@ export function globMatcher(glob: string): (pathname: string) => boolean {
   return picomatch(glob, { dot: true });
 }
 
-/** The path of a request target (`/a?b`, or an absolute `http://host/a`), without its query. */
-export function pathnameOf(url: string | undefined): string {
-  if (!url) {
-    return '/';
-  }
-  let target = url;
-  if (!target.startsWith('/')) {
-    try {
-      target = new URL(target).pathname;
-    } catch {
-      return '/';
-    }
-  }
-  const end = target.search(/[?#]/);
-  return end === -1 ? target : target.slice(0, end);
-}
-
 /** How a page names a route's target: `api`, `infra service mail`. */
 function describeTarget(route: DevReverseProxyEntryTarget): string {
+  if (route.kind === 'webui') {
+    return 'the stackctl web UI';
+  }
   return route.kind === 'package' ? route.package : `infra service ${route.service}`;
 }
 
 /** The name a route entry gives for its target, as `reverseProxy.routes` wrote it. */
 function nameOf(target: DevReverseProxyEntryTarget): string {
+  if (target.kind === 'webui') {
+    return WEBUI_ROUTE;
+  }
   return target.kind === 'package' ? target.package : target.service;
 }
 
@@ -310,6 +304,10 @@ export function routesFromConfig(config: Config<string>): DevReverseProxyEntry[]
   const services = config.services as Record<string, Config<string>['services'][string]>;
   const infra = new Map(infraServicesOf(config).map(({ name, service }) => [name, service]));
   const targetOf = (name: string): DevReverseProxyEntryTarget => {
+    if (name === WEBUI_ROUTE) {
+      // A port that didn't resolve fails the session's start before anything is routed to it.
+      return { kind: 'webui', port: config.webui?.port ?? 0 };
+    }
     const pkg = services[name];
     if (pkg !== undefined) {
       return packageTarget(pkg);
@@ -720,7 +718,12 @@ export async function startDevReverseProxy(opts: {
   ) => void;
 
   const badGateway: ForwardFailed = (req, res, route, err) => {
-    const target = route.kind === 'package' ? { service: route.package } : { infraService: route.service }; // oxfmt-ignore
+    const target =
+      route.kind === 'package'
+        ? { service: route.package }
+        : route.kind === 'webui'
+          ? { webui: true }
+          : { infraService: route.service };
     sendProblem(req, res, {
       status: 502,
       title: `${describeTarget(route)} is not answering on port ${String(route.port)}`,
@@ -730,7 +733,9 @@ export async function startDevReverseProxy(opts: {
           `but the connection failed (<code>${escapeHtml(err.code ?? err.message)}</code>). ` +
           (route.kind === 'package'
             ? 'It may still be starting, or listening on a different port than its config says.'
-            : 'It may have stopped, or publish a different port than its config says.'),
+            : route.kind === 'webui'
+              ? 'The session may still be starting, or not running.'
+              : 'It may have stopped, or publish a different port than its config says.'),
       ],
       headers: { 'retry-after': '1', refresh: '1' },
     });
@@ -900,6 +905,11 @@ export async function startDevReverseProxy(opts: {
       return disabled(req, res, resolution.host, resolution.service);
     }
     const { route } = resolution;
+    // The web UI is the session's own: up from before the services, and its own page says when
+    // the session is gone.
+    if (route.kind === 'webui') {
+      return forward(req, res, route);
+    }
     // A service has no live status to consult: once the infra step is done it is up (that step
     // waits for it), and a service that went away since gets the 502 like any refused dial.
     if (route.kind === 'service') {
@@ -1048,11 +1058,12 @@ export async function startDevReverseProxy(opts: {
     const status = route?.kind === 'package' ? manager?.getStatus(route.package) : undefined;
     const routable =
       route !== undefined &&
-      (route.kind === 'service'
-        ? infraReady
-        : status === 'running' ||
-          status === null ||
-          (reachableAs(status) && manager!.isReachable(route.package)));
+      (route.kind === 'webui' ||
+        (route.kind === 'service'
+          ? infraReady
+          : status === 'running' ||
+            status === null ||
+            (reachableAs(status) && manager!.isReachable(route.package))));
     if (!route || !routable) {
       socket.destroy();
       return;
