@@ -9,14 +9,9 @@ screen, with its log, footer, keys and mouse, drawn in the page by a terminal em
 
 ```ts
 export default defineConfig({
-  webui: true, // http://localhost:<STACKCTL_WEBUI_PORT>
+  webui: { port: 4100 }, // http://localhost:4100
   services: {/* … */},
 });
-```
-
-```bash
-# .env.development
-STACKCTL_WEBUI_PORT=4100
 ```
 
 Each browser tab gets its own view of the session: its own scroll, filter and size. A tab can
@@ -33,15 +28,16 @@ is how you watch a session that has no terminal.
 
 ## Options
 
-| Option           | Default                 | What it is                                              |
-| ---------------- | ----------------------- | ------------------------------------------------------- |
-| `port`           | `STACKCTL_WEBUI_PORT`   | Where it listens, on `127.0.0.1`.                       |
-| `allowedOrigins` | none                    | Other origins that may [embed it](#embedding-it-in-another-page). |
+| Option           | Default      | Env                   | What it is                                    |
+| ---------------- | ------------ | --------------------- | --------------------------------------------- |
+| `port`           | **required** | `STACKCTL_WEBUI_PORT` | Where it listens, on `127.0.0.1`.             |
+| `allowedOrigins` | none         |                       | Other origins that may [embed it](#embedding-it-in-another-page). |
 
-`webui: true` is `webui: {}`. The block's presence enables it: remove it to turn the web UI
-off, or turn it off in some profiles with [a callback](#per-profile).
+The block's presence enables it: remove it to turn the web UI off, or turn it off in some
+profiles with [a callback](#per-profile). `webui: true` is `webui: {}`, for a port from the
+environment.
 
-- **Without `port`**, it listens on `STACKCTL_WEBUI_PORT`, from your `.env` files or the
+- **The env variable** sets the port when the config doesn't, from your `.env` files or the
   shell. A shell value wins over a file's, so `STACKCTL_WEBUI_PORT=4199 sctl` moves it for
   one run. Give each [profile](../guide/env.md#profiles) its own, in its `.env.<profile>`
   file: a port serves one session at a time.
@@ -96,6 +92,7 @@ say, when its origin is in `allowedOrigins`:
 
 ```ts
 webui: {
+  port: 4100,
   allowedOrigins: ['https://console.example.dev'],
 },
 ```

@@ -44,12 +44,12 @@ above the current one, that holds `stackctl.config.ts`. Without one, every comma
 
 Accepted before or after any command.
 
-| Option                  | What it does                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------- |
-| `-p, --profile <name>`  | The [profile](../guide/env.md#profiles). Default: `STACKCTL_PROFILE`, else `test` in CI, else `development`. A coding agent must name it. |
-| `--workspace-dir <dir>` | The directory holding the config, to run against a workspace from outside it. No walk-up. |
-| `-V, --version`         | Print the version.                                                                    |
-| `-h, --help`            | Help for the command.                                                                 |
+| Option                  | Env                | What it does                                                         |
+| ----------------------- | ------------------ | -------------------------------------------------------------------- |
+| `-p, --profile <name>`  | `STACKCTL_PROFILE` | The [profile](../guide/env.md#profiles). Default: `test` in CI, else `development`. A coding agent must name it. |
+| `--workspace-dir <dir>` |                    | The directory holding the config, to run against a workspace from outside it. No walk-up. |
+| `-V, --version`         |                    | Print the version.                                                   |
+| `-h, --help`            |                    | Help for the command.                                                |
 
 - **A coding agent names the profile on every command**, `development` included, with
   `--profile` or `STACKCTL_PROFILE`. A command it runs in the default profile, or CI's, exits
