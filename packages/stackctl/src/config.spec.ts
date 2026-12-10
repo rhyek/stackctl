@@ -4992,14 +4992,14 @@ describe('webui', () => {
         profile === wanted ? { port: Number(envs.MY_PORT) } : false;
 
     test("gets the session's profile and the workspace's envs", () => {
-      process.env.STACKCTL_PROFILE = 'preview';
-      fs.writeFileSync(path.join(ws, '.env.preview'), 'MY_PORT=4103\n');
+      process.env.STACKCTL_PROFILE = 'staging';
+      fs.writeFileSync(path.join(ws, '.env.staging'), 'MY_PORT=4103\n');
       const seen: unknown[] = [];
       const cfg = withWebui((ctx: Ctx) => {
         seen.push({ profile: ctx.profile, port: ctx.envs.MY_PORT });
         return { port: Number(ctx.envs.MY_PORT), allowedOrigins: ['https://console.example.dev'] }; // oxfmt-ignore
       });
-      expect(seen).toEqual([{ profile: 'preview', port: '4103' }]);
+      expect(seen).toEqual([{ profile: 'staging', port: '4103' }]);
       expect(cfg.webui).toEqual({
         port: 4103,
         portError: null,
@@ -5008,11 +5008,11 @@ describe('webui', () => {
     });
 
     test('false leaves the web UI off in that profile', () => {
-      process.env.STACKCTL_PROFILE = 'preview';
-      fs.writeFileSync(path.join(ws, '.env.preview'), 'MY_PORT=4104\n');
-      expect(withWebui(onlyIn('preview')).webui?.port).toBe(4104);
+      process.env.STACKCTL_PROFILE = 'staging';
+      fs.writeFileSync(path.join(ws, '.env.staging'), 'MY_PORT=4104\n');
+      expect(withWebui(onlyIn('staging')).webui?.port).toBe(4104);
       process.env.STACKCTL_PROFILE = 'development';
-      expect(withWebui(onlyIn('preview')).webui).toBeUndefined();
+      expect(withWebui(onlyIn('staging')).webui).toBeUndefined();
     });
 
     test('true is the block with no options: its port from STACKCTL_WEBUI_PORT', () => {
@@ -5022,7 +5022,7 @@ describe('webui', () => {
 
     test('a route to the web UI loads in a profile where it is off', () => {
       process.env.STACKCTL_PROFILE = 'development';
-      const cfg = withWebui(onlyIn('preview'), {
+      const cfg = withWebui(onlyIn('staging'), {
         reverseProxy: { port: 4000, routes: [{ subdomain: 'stackctl', service: 'stackctl:webui' }] }, // oxfmt-ignore
       });
       expect(cfg.webui).toBeUndefined();
@@ -5034,9 +5034,9 @@ describe('webui', () => {
     test('a callback that throws fails the load, with what it threw', () => {
       expect(() =>
         withWebui(() => {
-          throw new Error('PREVIEW_PORT is not set');
+          throw new Error('UI_PORT is not set');
         }),
-      ).toThrow('webui: the callback threw: PREVIEW_PORT is not set');
+      ).toThrow('webui: the callback threw: UI_PORT is not set');
     });
 
     test('a result that is not the options, true or false fails the load', () => {

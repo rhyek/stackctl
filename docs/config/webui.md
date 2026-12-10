@@ -55,7 +55,7 @@ environment.
 
 ```ts
 webui: ({ profile, envs }) =>
-  profile === 'preview' ? { port: Number(envs.PREVIEW_UI_PORT) } : false,
+  profile === 'development' ? { port: Number(envs.WEBUI_PORT) } : false,
 ```
 
 - **A route to the web UI stays valid** in a profile where it is off: the proxy answers it
