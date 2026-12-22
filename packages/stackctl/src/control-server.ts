@@ -1,4 +1,5 @@
 import http from 'node:http';
+import path from 'node:path';
 import { startedByAgent } from './agent-detection';
 import {
   EVENTS_HEARTBEAT_MS,
@@ -7,8 +8,15 @@ import {
   type SessionStartHooks,
 } from './control-client';
 import type { DevReverseProxyServer } from './dev-reverse-proxy';
-import { currentProfile, currentProfileSource } from './env-base';
-import { EventTail, fileSize, type EventBy, type EventLog, type StateEntry } from './event-log';
+import { currentProfile, currentProfileSource, isStringArray } from './env-base';
+import {
+  EventTail,
+  fileSize,
+  relativeTo,
+  type EventBy,
+  type EventLog,
+  type StateEntry,
+} from './event-log';
 import {
   INFRA_ACTIONS,
   type InfraAction,
@@ -17,6 +25,8 @@ import {
 } from './infra/control';
 import type { ServiceCallbacks } from './lifecycle/service-types';
 import { sessionId } from './running';
+import type { AttachRequest } from './session-hold';
+import { SessionUsers } from './session-users';
 
 /** What `POST /command/service/<action>/<name>` can do to an application service. */
 export type ServiceAction = 'start' | 'stop' | 'restart';
@@ -38,6 +48,32 @@ function listenOn(server: http.Server, port: number): Promise<void> {
       resolve();
     });
   });
+}
+
+/** How much of a `POST /attach` body is read: a command line, at most. */
+const ATTACH_BODY_LIMIT = 64 * 1024;
+
+/** A request's body as JSON; `{}` when it has none, or one that isn't an object. */
+async function readAttachRequest(req: http.IncomingMessage): Promise<AttachRequest> {
+  let text = '';
+  for await (const chunk of req.setEncoding('utf8')) {
+    text += String(chunk);
+    if (text.length > ATTACH_BODY_LIMIT) {
+      return {};
+    }
+  }
+  try {
+    const body: unknown = JSON.parse(text);
+    return typeof body === 'object' && body !== null ? body : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Whether what a client says it is, is a command: anything can be in a request. */
+function isCommandBy(by: unknown): by is Extract<EventBy, { kind: 'cli' | 'sdk' }> {
+  const { kind, argv, cwd } = (by ?? {}) as Record<string, unknown>;
+  return (kind === 'cli' || kind === 'sdk') && isStringArray(argv) && typeof cwd === 'string';
 }
 
 /** What a request's path is parsed against: any fixed origin will do, only the path is read. */
@@ -144,6 +180,8 @@ export async function startControlServer(opts: {
    * so a client can learn the public hostnames without parsing the config.
    */
   reverseProxy?: Pick<DevReverseProxyServer, 'port' | 'domain' | 'domains' | 'routes'> | null;
+  /** The processes attached to the session (`POST /attach`); none are kept unless given. */
+  users?: SessionUsers;
 }): Promise<{
   bindSession(m: ControlManager): void;
   /**
@@ -168,6 +206,7 @@ export async function startControlServer(opts: {
 }> {
   let manager: ControlManager | null = null;
   let quitHandler = opts.quitHandler;
+  const users = opts.users ?? new SessionUsers();
   /** Answers with `body` as JSON. */
   const send = (res: http.ServerResponse, code: number, body: unknown) => {
     res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -217,6 +256,9 @@ export async function startControlServer(opts: {
     logFile: manager ? manager.getLogFile() : (opts.logFile ?? null),
     ...liveState(),
     serviceHooks: manager ? manager.serviceHooks() : null,
+    users: users.list(),
+    endsUnused: users.endsSession,
+    closing: users.closed,
     config: manager ? manager.getConfig() : null,
     reverseProxy: opts.reverseProxy
       ? {
@@ -297,6 +339,44 @@ export async function startControlServer(opts: {
     stopTimers();
   };
 
+  /**
+   * `POST /attach`: the client uses the session for as long as it keeps the connection open,
+   * which the operating system closes for one that dies.
+   */
+  const attach = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const asked = await readAttachRequest(req);
+    if (asked.sessionId !== undefined && asked.sessionId !== sessionId()) {
+      return send(res, 409, { ok: false, error: 'another session answers here' });
+    }
+    // Gone before its request was read: its `close` has come and gone too.
+    if (req.socket.destroyed) {
+      return;
+    }
+    const said = isCommandBy(asked.by) ? asked.by : undefined;
+    const by: EventBy =
+      said?.kind === 'sdk' && opts.configPath !== undefined
+        ? relativeTo(path.dirname(opts.configPath), said)
+        : (said ?? {
+            kind: 'control-api',
+            request: 'POST /attach',
+            userAgent: req.headers['user-agent'] ?? null,
+          });
+    const user = {
+      pid: typeof asked.pid === 'number' ? asked.pid : null,
+      by,
+      since: new Date().toISOString(),
+    };
+    const attached = users.attach(user, { starter: asked.starter === true });
+    if (!attached) {
+      return send(res, 503, { ok: false, error: 'the session is shutting down' });
+    }
+    res.on('close', attached.leave);
+    res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+    res.write(
+      `${JSON.stringify({ type: 'attached', pid: process.pid, sessionId: sessionId(), id: attached.user.id })}\n`,
+    );
+  };
+
   // Localhost-only convenience API: HTTP methods are intentionally not enforced.
   const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     // Only the path is read, so the request's own `Host` never takes part in parsing it. A target
@@ -319,6 +399,9 @@ export async function startControlServer(opts: {
     // A long-lived stream of JSON lines: the snapshot, then each change, and a heartbeat.
     if (pathname === '/events') {
       return openStream(req, res);
+    }
+    if (pathname === '/attach') {
+      return void attach(req, res).catch(() => res.destroy());
     }
     /** Who asked: this request, by its path and its client. */
     const by: EventBy = {

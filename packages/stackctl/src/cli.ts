@@ -2,13 +2,14 @@
 import fs from 'node:fs';
 import module from 'node:module';
 import path from 'node:path';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { startedByAgent } from './agent-detection';
 import { agentProfileRefusal } from './agent-profile';
 import type { StartOptions } from './commands/default';
 import { rootOptionsRefusal } from './commands/root-options';
 import {
   ATTACH_COMMAND,
+  DETACHED_FOR_USERS,
   DETACHED_SESSION_VAR,
   RELEASE_MESSAGE,
   RESOLVE_ONE_OFF_COMMAND,
@@ -29,6 +30,7 @@ import { takeHandedSessionId } from './running';
 // changes before a session starts over from them (see relaunch.ts).
 import { relaunchWithCappedYoungGeneration } from './relaunch';
 import { takeSdkResultFlag } from './sdk-result';
+import { endsWithStarter } from './session-users';
 import { readOwnVersion } from './skill';
 import { locateWorkspace, needsNoWorkspace, resolveWorkspaceDirArg } from './workspace-root';
 
@@ -63,12 +65,19 @@ const INVOCATION_CWD = process.cwd();
 // is ready: a `release` message, sent just before the command closes the channel. From then on
 // it outlives the command.
 const detachedSession = process.env[DETACHED_SESSION_VAR] === '1';
+// The session `startStack({ detached: true })` forks runs on, once its starter closes the channel,
+// for the processes that use it (`session-users.ts`).
+const sessionForUsers = process.env[DETACHED_SESSION_VAR] === DETACHED_FOR_USERS;
 delete process.env[DETACHED_SESSION_VAR];
 // What `start --detach` handed the session it forks: the base its typed `-s` resolved against.
 const handedTargetBase = process.env[TARGET_BASE_VAR] || undefined;
 delete process.env[TARGET_BASE_VAR];
 if (process.channel) {
-  const endWithParent = () => process.kill(process.pid, 'SIGTERM');
+  const endWithParent = () => {
+    if (endsWithStarter(sessionForUsers)) {
+      process.kill(process.pid, 'SIGTERM');
+    }
+  };
   process.on('disconnect', endWithParent);
   if (detachedSession) {
     const onMessage = (message: unknown) => {
@@ -173,6 +182,8 @@ interface OneOffFlags {
   /** `-t`, repeatable: the many form. */
   tag: string[];
   ignoreSiblingError?: boolean;
+  /** `--needs`, repeatable: the services the command needs running. */
+  needs: string[];
 }
 
 /**
@@ -190,7 +201,11 @@ const invocationBase = () =>
 const targetBase = () => handedTargetBase ?? invocationBase();
 
 /** Where `exec` and `run` were invoked. */
-const oneOffContext = () => ({ invocationCwd: INVOCATION_CWD, base: invocationBase() });
+const oneOffContext = ({ needs }: OneOffFlags) => ({
+  invocationCwd: INVOCATION_CWD,
+  base: invocationBase(),
+  needs,
+});
 
 /**
  * A command's operands split at the raw `--`: Commander drops it and appends what follows to the
@@ -224,7 +239,7 @@ async function runManyForm(flags: OneOffFlags, command: OneOffAsk): Promise<neve
     tags: flags.tag,
     ignoreSiblingError: flags.ignoreSiblingError === true,
   };
-  return runOneOffMany(command, selection, oneOffContext());
+  return runOneOffMany(command, selection, oneOffContext(flags));
 }
 
 // ---------------------------------------------------------------------------
@@ -260,6 +275,10 @@ const ONE_OFF_TAG_HELP = 'run it in every service with this tag (repeatable)';
 const IGNORE_SIBLING_ERROR_FLAG = '--ignore-sibling-error';
 const IGNORE_SIBLING_ERROR_HELP =
   'keep the other commands running when one fails; only with -s or -t';
+
+const NEEDS_FLAG = '--needs <service>';
+const NEEDS_HELP =
+  "a service the command needs running (repeatable): waits for it in the profile's session, starting one if none runs, which stops once the last command or script using it has exited";
 
 const program = new Command()
   .name('stackctl')
@@ -346,6 +365,8 @@ program
     'how long --detach waits for the session to be ready (default: 300)',
     Number,
   )
+  // What `startStack({ attachExisting: true })` runs: not for the command line.
+  .addOption(new Option('--attach-existing').hideHelp())
   // Refused by the action, which can say what they were (see refuseStartArguments).
   .allowExcessArguments()
   .action(async (opts: StartOptions, start: Command) => {
@@ -375,7 +396,10 @@ program
       await (await import('./config-typecheck')).checkConfigTypes();
     }
     const { runDefaultAction } = await import('./commands/default');
-    await runDefaultAction(opts, { targetBase: targetBase(), detached: detachedSession });
+    await runDefaultAction(opts, {
+      targetBase: targetBase(),
+      detached: sessionForUsers ? DETACHED_FOR_USERS : detachedSession,
+    });
   });
 
 program
@@ -544,6 +568,7 @@ program
   .option(SERVICE_FLAGS, ONE_OFF_SERVICE_HELP, collect, [])
   .option(TAG_FLAGS, ONE_OFF_TAG_HELP, collect, [])
   .option(IGNORE_SIBLING_ERROR_FLAG, IGNORE_SIBLING_ERROR_HELP)
+  .option(NEEDS_FLAG, NEEDS_HELP, collect, [])
   .argument(
     '[service]',
     'a service, by its name or by a path: a path inside a service is that service (default: the current directory)',
@@ -576,7 +601,7 @@ program
     const { runOneOffCommand } = await import('./commands/one-off');
     await runOneOffCommand(
       { kind: 'exec', target: before[0], command: [program, ...args] },
-      oneOffContext(),
+      oneOffContext(flags),
     );
   });
 
@@ -593,6 +618,7 @@ program
   .option(SERVICE_FLAGS, ONE_OFF_SERVICE_HELP, collect, [])
   .option(TAG_FLAGS, ONE_OFF_TAG_HELP, collect, [])
   .option(IGNORE_SIBLING_ERROR_FLAG, IGNORE_SIBLING_ERROR_HELP)
+  .option(NEEDS_FLAG, NEEDS_HELP, collect, [])
   // Commander can't put an optional argument before a required one, so the operands before `--`
   // are counted here: one is the script, two are the service and the script.
   .argument(
@@ -623,7 +649,10 @@ program
       await runManyForm(flags, { kind: 'run', script, args: after });
     }
     const { runOneOffCommand } = await import('./commands/one-off');
-    await runOneOffCommand({ kind: 'run', target: service, script, args: after }, oneOffContext());
+    await runOneOffCommand(
+      { kind: 'run', target: service, script, args: after },
+      oneOffContext(flags),
+    );
   });
 
 /** The hidden resolver's own options. Without `--many`, the first `--target` is the target. */

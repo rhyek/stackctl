@@ -12,7 +12,10 @@ import {
 } from './lifecycle/hooks';
 import type { Exec } from './spawn';
 
-/** How a session runs: the terminal UI, `--headless`, or the session `start --detach` starts. */
+/**
+ * How a session runs: the terminal UI, `--headless`, or the session `start --detach` or
+ * `startStack({ detached: true })` starts.
+ */
 export type SessionMode = 'ui' | 'headless' | 'detached';
 
 /** What the session's `beforeStart`, `afterStart` and `afterReady` receive. */

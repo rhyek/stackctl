@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0
+
+### Features
+
+- **Test suites can share one session with `startStack({ detached: true, attachExisting: true })`.**
+  See [docs/guide/testing.md](docs/guide/testing.md#share-one-stack-between-suites).
+- **`exec` and `run` take `--needs <service>`** to have a service running first, for a suite in any
+  language.
+- **A coding agent no longer replaces another agent's session while a test suite is using it.**
+
+### Fixes
+
+- **Two sessions started at the same instant no longer break each other.**
+
 ## 0.15.2
 
 ### Features

@@ -46,8 +46,8 @@ agents:
   details: It works from the config you wrote, so it knows what your stack is made of. It can start, stop and restart your services, check which are healthy, run your tests in a session of their own and read the logs when something breaks.
   linkText: stackctl for coding agents
   link: /ai/overview
-  src: /casts/agent-tests-1794688538.cast
-  alt: Claude Code starts a test-profile session, runs the backend's tests in it and stops it
+  src: /casts/agent-tests-1797960181.cast
+  alt: Claude Code runs the backend's tests against a test-profile session, up for as long as they run
 
 features:
   # Each card: the feature's name beside its icon, then what it does. A name that doesn't say it

@@ -145,6 +145,7 @@ function setup(opts: {
   session?: Record<string, unknown>;
   /** The services whose processes don't end on a stop. */
   holdStops?: string[];
+  claim?: ConstructorParameters<typeof Session>[0]['claim'];
   seams?: Partial<SessionSeams>;
   /** A session shown on a screen (the TUI). */
   interactive?: boolean;
@@ -300,7 +301,7 @@ function setup(opts: {
     }),
     ...opts.seams,
   };
-  const session = new Session({ plan, configPath: path.join(root, 'stackctl.config.ts'), logFile, forked: opts.forked ?? false, detached: opts.detached, interactive: opts.interactive, seams }); // oxfmt-ignore
+  const session = new Session({ plan, configPath: path.join(root, 'stackctl.config.ts'), logFile, forked: opts.forked ?? false, detached: opts.detached, interactive: opts.interactive, claim: opts.claim, seams }); // oxfmt-ignore
   const progress: InfraProgress[] = [];
   session.subscribeInfra((p) => progress.push(p));
   let closedCode: number | null = null;
@@ -334,6 +335,37 @@ function setup(opts: {
         .map((l) => `${labelGutter(l.label, session.logs.labelWidth)} ${stripAnsi(l.text)}`),
   };
 }
+
+describe('the start lock', () => {
+  /** A session that claims with `claim`, and whether its lock was let go. */
+  const claiming = (claim: (signal: AbortSignal) => Promise<void>) => {
+    const release = vi.fn();
+    const t = setup({ services: { api: {} }, claim: (signal) => claim(signal).then(() => ({ release })) }); // oxfmt-ignore
+    return { ...t, release };
+  };
+
+  test('is taken before the takeover, and let go once the control API answers', async () => {
+    const t = claiming(async () => void t.order.push('lock'));
+    t.release.mockImplementation(() => t.order.push('release'));
+    await t.session.start();
+    expect(t.order.slice(0, 5)).toEqual(['lock', 'takeover', 'proxy', 'control server', 'release']);
+  });
+
+  test('a refused claim fails the start before it touches anything', async () => {
+    const t = claiming(() => Promise.reject(new Error('already running (pid 7)')));
+    await t.session.start();
+    expect(t.session.getSnapshot()).toMatchObject({ phase: 'failed', failure: { message: 'already running (pid 7)' } }); // oxfmt-ignore
+    expect(t.order).toEqual([]);
+  });
+
+  test('a shutdown while it waits for the lock gives the wait up', async () => {
+    const t = claiming((signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('interrupted'))))); // oxfmt-ignore
+    void t.session.start();
+    await t.session.shutdown('signal');
+    expect(t.closedCode()).toBe(0);
+    expect(t.order).toEqual([]);
+  });
+});
 
 describe('startup', () => {
   test('startup order is takeover, proxy, control server, infra, services', async () => {
@@ -2379,7 +2411,7 @@ describe("a forked session's handshake", () => {
 
   test('tellParent sends nothing over a disconnected channel', () => {
     const send = vi.fn(() => true);
-    tellParent({ connected: false, send }, { type: 'started', pid: 1, port: 1, sessionId: 's', logFile: 'f', services: [] }); // oxfmt-ignore
+    void tellParent({ connected: false, send }, { type: 'started', pid: 1, port: 1, sessionId: 's', logFile: 'f', services: [] }); // oxfmt-ignore
     expect(send).not.toHaveBeenCalled();
   });
 });

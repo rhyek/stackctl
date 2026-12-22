@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { SessionStatus } from '../control-client';
 import type { EventBy, EventLine } from '../event-log';
-import { describeBy, formatRows, noSessionLines, recentRows, sessionLines, when } from './status';
+import { describeBy } from '../event-log';
+import { formatRows, noSessionLines, recentRows, sessionLines, when } from './status';
 
 const envelope = { profile: 'development', sessionId: 's1', pid: 1 };
 const cli: Extract<EventBy, { kind: 'cli' }> = { kind: 'cli', argv: ['infra', 'restart', '-s', 'db'], cwd: '.', agent: false }; // oxfmt-ignore
@@ -139,6 +140,7 @@ describe('sessionLines', () => {
         web: 'waiting for api, which failed: afterReady failed: boom. Run stackctl service restart -s api once it is fixed; a change to stackctl.config.ts needs a new session',
       },
       infra: null,
+      users: [],
     } as unknown as SessionStatus;
     expect(sessionLines('development', status, 14001, undefined).slice(1)).toEqual([
       'services  api     failed, not ready: afterReady failed: boom',
@@ -158,6 +160,7 @@ describe('sessionLines', () => {
       errors: { docs: 'beforeStart failed: boom' },
       serviceHooks: { api: 'afterReady', web: 'beforeStart', worker: 'beforeStop', jobs: 'afterStop', mail: 'beforeStop' }, // oxfmt-ignore
       infra: null,
+      users: [],
     } as unknown as SessionStatus;
     expect(sessionLines('development', status, 14001, undefined).slice(1)).toEqual([
       'services  api     running, not ready: its afterReady is still running',
@@ -170,10 +173,30 @@ describe('sessionLines', () => {
     ]);
   });
 
+  test('lists who uses the session, and for how long', () => {
+    const now = Date.parse('2026-12-22T10:02:10.000Z');
+    const sdk = {
+      kind: 'sdk',
+      argv: ['vitest.mjs', 'run'],
+      cwd: 'apps/web',
+      agent: false,
+    } as const;
+    const users = [
+      { id: 1, pid: 5120, by: sdk, since: '2026-12-22T10:00:00.000Z' },
+      { id: 2, pid: null, by: { kind: 'control-api', request: 'POST /attach', userAgent: 'curl/8' }, since: '2026-12-22T10:01:56.000Z' }, // oxfmt-ignore
+    ];
+    const status = { pid: 4242, startedByAgent: false, logFile: null, services: {}, infra: null, users, endsUnused: true } as unknown as SessionStatus; // oxfmt-ignore
+    expect(sessionLines('test', status, 14001, undefined, now).slice(1)).toEqual([
+      'users     sdk: node vitest.mjs run (a person) in apps/web, pid 5120, for 2m10s',
+      '          control API (curl/8), for 14.0s',
+      '          the session stops once they have all exited',
+    ]);
+  });
+
   test.each(['afterStart', 'afterReady'] as const)(
     'a session whose own %s is still to finish says so in its first line',
     (hook) => {
-      const status = { pid: 4242, startedByAgent: false, logFile: null, services: {}, ready: {}, errors: {}, sessionStartHooks: hook, infra: null } as unknown as SessionStatus; // oxfmt-ignore
+      const status = { pid: 4242, startedByAgent: false, logFile: null, services: {}, ready: {}, errors: {}, sessionStartHooks: hook, infra: null, users: [] } as unknown as SessionStatus; // oxfmt-ignore
       expect(sessionLines('development', status, 14001, undefined)).toEqual([
         `development session: running, its ${hook} still to finish (pid 4242, control port 14001), started by a person`,
       ]);
@@ -194,6 +217,7 @@ describe('sessionLines', () => {
       errors: {},
       sessionError: 'session afterReady failed: boom',
       infra: null,
+      users: [],
     } as unknown as SessionStatus;
     expect(sessionLines('development', status, 14001, undefined)).toEqual([
       'development session: failed to start: session afterReady failed: boom (pid 4242, control port 14001), started by a person', // oxfmt-ignore

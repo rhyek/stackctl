@@ -7,9 +7,10 @@ import {
   currentProfileSource,
   isCI,
 } from '../env-base';
-import { findSession, unresponsiveMessage } from '../find-session';
+import { unresponsiveMessage } from '../find-session';
 import { startState } from '../relaunch';
 import { SESSION_ID_ENV } from '../running';
+import { settledSession } from '../session-claim';
 import { sessionLogPath } from '../session-files';
 import { type LaunchedSession, SessionStartError, launchSession, stopChild } from '../stack';
 import type { StartOptions } from './default';
@@ -63,7 +64,7 @@ export async function runDetach(opts: StartOptions, where: { targetBase: string 
 
   // Said here, where the caller sees it, rather than by the session, whose output is a file.
   if (!opts.killOthers) {
-    const found = await findSession({ workspaceDir: root, profile });
+    const found = await settledSession({ root, profile });
     if (found.kind === 'running') {
       console.error(
         `stackctl: a ${profile} session of this workspace is already running (pid ${String(found.status.pid)}); ` +
@@ -140,7 +141,7 @@ export async function runDetach(opts: StartOptions, where: { targetBase: string 
       cwd: start.cwd,
       env: { ...start.env, [SESSION_ID_ENV]: id, [TARGET_BASE_VAR]: where.targetBase },
       waitTimeout: opts.waitTimeout ?? DEFAULT_DETACH_WAIT_TIMEOUT_S,
-      detached: true,
+      detached: 'released',
       outputTailLines: LOG_TAIL_LINES,
       signal: controller.signal,
       // As `stop` ends a session: the quit, then the kill of its process tree, with what that

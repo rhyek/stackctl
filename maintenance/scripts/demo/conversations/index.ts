@@ -31,10 +31,10 @@ export interface Conversation {
 
 /**
  * What both runs read first: the docs' index, as the rules file says, then the playbook it names,
- * at its length when the run was captured.
+ * each at its length when the run was captured.
  */
-const readDocs = (playbookLines: number): ToolStep[] => [
-  { tool: 'Read', input: 'node_modules/stackctl/docs/llms.txt', output: ['Read 47 lines'], think: 1600 }, // oxfmt-ignore
+const readDocs = (playbookLines: number, indexLines: number): ToolStep[] => [
+  { tool: 'Read', input: 'node_modules/stackctl/docs/llms.txt', output: [`Read ${String(indexLines)} lines`], think: 1600 }, // oxfmt-ignore
   { tool: 'Read', input: 'node_modules/stackctl/docs/ai/playbook.md', output: [`Read ${String(playbookLines)} lines`] }, // oxfmt-ignore
 ];
 
@@ -44,7 +44,7 @@ export const conversations: Record<string, Conversation> = {
   restart: {
     prompt: "the app isn't loading, can you check what's going on?",
     steps: [
-      ...readDocs(245),
+      ...readDocs(245, 47),
       {
         tool: 'Bash',
         input: 'pnpm stackctl --profile development status',
@@ -93,51 +93,51 @@ export const conversations: Record<string, Conversation> = {
     ],
   },
 
-  // "Run the tests": a test-profile session of the backend, waited on, the suite in its
-  // environment, then stopped.
+  // "Run the tests": one command, which has a test-profile session of the backend up for the suite
+  // and stops it after.
   tests: {
     prompt: "run the backend's tests",
     steps: [
-      ...readDocs(245),
+      { tool: 'Skill', input: 'stackctl', output: ['Successfully loaded skill'], think: 1600 },
+      ...readDocs(292, 53),
       {
         tool: 'Bash',
         input:
-          "ls; ls .env* ; npx stackctl --profile test status; npx stackctl --profile development status; npx stackctl --profile test show-config | jq '.services | keys'", // oxfmt-ignore
-        output: ['apps', 'docker-compose.yaml', 'libs', 'node_modules'],
-        more: 25,
+          "ls -a && cat stackctl.config.ts && pnpm stackctl --profile test show-config | jq '.services | map_values({tags, port, command})'", // oxfmt-ignore
+        output: ['.', '..', '.claude', '.env'],
+        more: 178,
         run: 1600,
         think: 1400,
       },
       {
-        say: 'Test profile exists, no session running. Start a test session of the backend in the background.',
+        tool: 'Bash',
+        input:
+          'cat apps/backend/package.json apps/worker/package.json apps/worker/Makefile .env.test; ls -R apps/backend apps/worker | grep -v node_modules; grep -rnE "startStack|localhost|BACKEND_PORT|DATABASE" apps/backend --include=*.ts --exclude-dir=node_modules', // oxfmt-ignore
+        output: ['{', '  "name": "@example/backend",', '  "private": true,', '  "type": "module",'],
+        more: 80,
+        run: 800,
+        think: 1400,
+      },
+      {
+        say: "Running the `backend` service's tests in the `test` profile, so they don't touch your development database.",
         think: 1600,
         pause: 500,
       },
       {
         tool: 'Bash',
-        input: 'npx stackctl --profile test --headless -s backend',
-        output: ['Running in the background (↓ to manage)'],
-      },
-      {
-        tool: 'Bash',
-        input: 'npx stackctl --profile test wait && npx stackctl --profile test run backend test',
+        input: 'pnpm stackctl --profile test run --needs backend backend test',
         output: [
+          'stackctl: finding or starting a session: backend',
+          'stackctl: session up (pid 5373, control port 14059)',
           'stackctl: waiting for backend to be healthy',
           'stackctl: everything is healthy',
-          'test session ready: pid 66053, control API on 14045, log node_modules/.stackctl/profiles/test/sessions/1794503613491/logs.txt', // oxfmt-ignore
-          '✔ lists the todos (81.360709ms)',
+          '✔ lists the todos (67.830333ms)',
         ],
         more: 10,
         run: 4000,
       },
       {
-        tool: 'Bash',
-        input: 'npx stackctl --profile test stop',
-        output: ['stopped test session (pid 66053)'],
-        run: 1200,
-      },
-      {
-        say: "All 3 backend tests passed:\n\n- lists the todos\n- rejects a todo without a title\n- adds a todo, completes it and deletes it\n\nI ran them in stackctl's `test` profile. I started a test session for the backend, ran `stackctl --profile test run backend test`, then stopped the session. The development session wasn't running, and I didn't touch it.",
+        say: 'The backend\'s tests pass: 3 of 3, with no failures or skips.\n\nI ran them with `pnpm stackctl --profile test run --needs backend backend test`. This uses the `test` profile, with its own database and ports, and waited for `backend` to be healthy first.\n\nI took "the backend" to mean the `backend` service. The `worker` service (Go) is also tagged `backend`, but I didn\'t run any tests for it.',
         think: 2000,
       },
     ],

@@ -4,6 +4,7 @@ import { currentProfile } from './env-base';
 import { findSession, type FoundSession, unresponsiveMessage } from './find-session';
 import { canSignal } from './process-info';
 import { clearRecordAdvice, isRecordedSession } from './session-identity';
+import { describeUser } from './session-users';
 
 /**
  * Deciding whether a starting session may quit the one already running for this project in the
@@ -34,6 +35,8 @@ export interface TakeoverInput {
   runningStartedByAgent: boolean;
   /** *This* process was started by a coding agent. */
   selfStartedByAgent: boolean;
+  /** Processes use the running session: `startStack()`, `attach()`, `exec --needs`. */
+  inUse: boolean;
   /** A person can actually answer a prompt (both ends of the terminal are a TTY). */
   isInteractive: boolean;
 }
@@ -45,20 +48,23 @@ export interface TakeoverInput {
  * session another agent started. Environment variables can say *that* an agent is driving,
  * never *which* agent or which of its sessions — so two agents working the same repo will
  * replace each other's sessions. That is the intended trade: an agent should never have to
- * stop and ask about a session no human is watching.
+ * stop and ask about a session no human is watching. A session some process uses is the exception:
+ * replacing it would take the services from under a test run.
  */
 export function resolveTakeover(input: TakeoverInput): TakeoverDecision {
   if (input.killOthers) {
     return 'kill';
   }
-  if (input.runningStartedByAgent && input.selfStartedByAgent) {
+  if (input.runningStartedByAgent && input.selfStartedByAgent && !input.inUse) {
     return 'kill';
   }
   return input.isInteractive ? 'prompt' : 'error';
 }
 
 /** `{ ok: false }` carries the text to print before exiting non-zero. */
-export type PreflightOutcome = { ok: true } | { ok: false; message: string };
+export type PreflightOutcome =
+  /** `replaces`: the session id of the running session this one may quit. */
+  { ok: true; replaces?: string | null } | { ok: false; message: string };
 
 export interface PreflightOptions {
   /** Absolute path to this session's config — identifies "the same project". */
@@ -119,7 +125,7 @@ const defaultDeps: PreflightDeps = {
     // Loaded here, not up top: most sessions start with no other one to ask about.
     const { confirm, isCancel } = await import('@clack/prompts');
     const answer = await confirm({
-      message: `Another ${status.profile} stackctl session is running for this project (pid ${status.pid}). Quit it and start this one?`,
+      message: `Another ${status.profile} stackctl session is running for this project (pid ${status.pid})${status.users.length > 0 ? `, used by ${status.users.map(describeUser).join('; ')}` : ''}. Quit it and start this one?`,
       initialValue: true,
     });
     return !isCancel(answer) && answer;
@@ -170,15 +176,17 @@ export async function preflightTakeover(opts: PreflightOptions): Promise<Preflig
     killOthers: opts.killOthers,
     runningStartedByAgent: running.startedByAgent,
     selfStartedByAgent: deps.selfStartedByAgent(),
+    inUse: running.users.length > 0,
     isInteractive: deps.isInteractive(),
   });
 
+  const replaces = running.sessionId;
   if (decision === 'kill') {
-    return { ok: true };
+    return { ok: true, replaces };
   }
   if (decision === 'prompt') {
     return (await deps.askToQuit(running))
-      ? { ok: true }
+      ? { ok: true, replaces }
       : { ok: false, message: 'Left the running stackctl session alone.' };
   }
   return { ok: false, message: blockedMessage(running) };
@@ -195,14 +203,20 @@ function unverifiedMessage(cwd: string, profile: string, pid: number): string {
  * plain that `--kill-others` is the user's call, not the agent's.
  */
 function blockedMessage(running: SessionStatus): string {
-  const whose = running.startedByAgent
-    ? 'it was started by a coding agent'
-    : 'it was not started by a coding agent, so someone is likely watching it in another terminal';
+  const users = running.users.map(describeUser).join('; ');
+  const whose = users
+    ? `it is in use by ${users}`
+    : running.startedByAgent
+      ? 'it was started by a coding agent'
+      : 'it was not started by a coding agent, so someone is likely watching it in another terminal';
   return [
     `Another ${running.profile} stackctl session is already running for this project (pid ${running.pid}), and ${whose}.`,
     '',
     'stackctl will not quit it automatically, and there is no terminal here to ask.',
     '',
+    ...(users
+      ? ['  - Use it too: stackctl exec --needs <service> -- <command>, or wait for it to end.']
+      : []),
     '  - Ask the user to stop that session, then run stackctl again.',
     '  - Or re-run with --kill-others to quit it and take over.',
     '',

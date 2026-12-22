@@ -6,6 +6,7 @@ import { initialPhaseFor, saveSelection } from '../saved-selection';
 import { buildSessionPlan } from '../session/plan';
 import { Session } from '../session/session';
 import { installShutdownSignals } from '../signals';
+import type { StartLock } from '../start-lock';
 import { setTitleSequence } from '../terminal-title';
 import { type Shell, crashRestore, failWith, finish } from './app-exit';
 import { Picker } from './Picker';
@@ -27,13 +28,16 @@ export interface RenderAppOptions {
   logFile: string;
   /** The config file's path, which the session record names. */
   configPath: string;
+  /** Takes the profile's start lock as the session starts; see `Session`. */
+  claim?: (signal: AbortSignal) => Promise<StartLock>;
 }
 
-function newSession(names: string[], logFile: string, configPath: string): Session {
+function newSession(names: string[], { configPath, logFile, claim }: RenderAppOptions): Session {
   return new Session({
     plan: buildSessionPlan(names),
     configPath,
     logFile,
+    claim,
     forked: false,
     interactive: true,
   });
@@ -88,7 +92,6 @@ function App({ initial, picker, open, fail }: AppProps): React.ReactElement | nu
  */
 export function renderApp(options: RenderAppOptions): void {
   const startedAt = Date.now();
-  const { logFile, configPath } = options;
   const shell: Shell = { session: null, failure: null };
   let picker: PickerInput | null = null;
   let session: Session | null = null;
@@ -98,7 +101,7 @@ export function renderApp(options: RenderAppOptions): void {
       lastAnswers: options.lastAnswers ?? false,
     });
     if (phase.type === 'run') {
-      session = newSession(phase.services, logFile, configPath);
+      session = newSession(phase.services, options);
       shell.session = session;
     } else {
       picker = pickerInputOf(phase.preselected);
@@ -120,7 +123,7 @@ export function renderApp(options: RenderAppOptions): void {
       picker={picker}
       open={(names) => {
         // One session only, however many starts reach here before the run screen commits.
-        session ??= newSession(names, logFile, configPath);
+        session ??= newSession(names, options);
         shell.session = session;
         return session;
       }}

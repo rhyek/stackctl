@@ -43,6 +43,9 @@ const SNAPSHOT = {
   sessionReady: false,
   sessionError: 'session afterReady failed: boom',
   sessionStartHooks: 'failed',
+  users: [],
+  endsUnused: false,
+  closing: false,
   config: { packages: [] },
   reverseProxy: {
     port: 21050,
@@ -188,6 +191,12 @@ describe('createControlClient', () => {
       });
     },
   );
+
+  test("query.status() reads missing users as none: an older instance's", async () => {
+    const { users: _users, endsUnused: _ends, closing: _closing, ...older } = SNAPSHOT;
+    const port = await startServer((_req, res) => res.end(JSON.stringify(older)));
+    expect(await createControlClient(port).query.status()).toEqual(SNAPSHOT);
+  });
 
   test("query.status() reads a missing sessionError as none: an older instance's", async () => {
     const { sessionError: _omitted, ...noError } = SNAPSHOT;

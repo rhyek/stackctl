@@ -41,8 +41,8 @@ await stack.stop();
 
 - **The session ends with the process that started it**, however that ends: `stop()`, a runner
   that exits, a `kill -9`. Nothing is left running.
-- **It fails rather than share.** If a `test` session is already running, the call rejects,
-  naming its pid. Pass `killOthers: true` to replace it. A service whose
+- **It fails if a `test` session is already running**, naming its pid. Pass `killOthers: true` to
+  replace it, or [share it](#share-one-stack-between-suites). A service whose
   [port](../config/services.md#port) is in use fails it too, naming what holds the port.
 - **On failure it rejects** with the reason and the log's path, after stopping the session:
   `not ready after 300s: worker`.
@@ -50,6 +50,28 @@ await stack.stop();
 `stack.origins` has every service's URL, and `stack.control` is a
 [control API](../reference/control-api.md) client for restarting a service mid-suite. See
 [`startStack()`](../reference/sdk.md#startstack).
+
+## Share one stack between suites
+
+Suites that run at the same time can use one session. Each asks for the services it needs:
+
+```ts
+const stack = await startStack({
+  profile: 'test',
+  services: ['web'],
+  detached: true, // the session outlives the suite that started it
+  attachExisting: true, // use the one running, if there is one
+});
+```
+
+The first suite starts the session, the others attach to it, and it stops once the last one has
+exited. Don't call `stop()` in a teardown, or reset the infra in a setup: both would reach every
+suite. A suite in another language gets the same from
+[`--needs`](../reference/cli.md#stackctl-exec-and-stackctl-run):
+
+```bash
+sctl --profile test exec --needs api -- go test ./...
+```
 
 ## In CI
 

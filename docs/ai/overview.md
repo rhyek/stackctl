@@ -87,54 +87,57 @@ The agent finds who in the [event log](../reference/events.md):
 **Running the tests.** They call the backend, so the agent runs them against a test-profile
 session of their own:
 
-<llm-exclude><TerminalPlayer src="/casts/agent-tests-1794688538.cast" label="Claude Code starts a test-profile session, runs the backend's tests in it and stops it" /></llm-exclude>
+<llm-exclude><TerminalPlayer src="/casts/agent-tests-1797960181.cast" label="Claude Code runs the backend's tests against a test-profile session, up for as long as they run" /></llm-exclude>
 <llm-only>
 
 ```text
 > run the backend's tests
 
+● Skill(stackctl)
+  ⎿  Successfully loaded skill
+
 ● Read(node_modules/stackctl/docs/llms.txt)
-  ⎿  Read 47 lines
+  ⎿  Read 53 lines
 
 ● Read(node_modules/stackctl/docs/ai/playbook.md)
-  ⎿  Read 245 lines
+  ⎿  Read 292 lines
 
-● Bash(ls; ls .env* ; npx stackctl --profile test status; npx stackctl
-  --profile development status; npx stackctl --profile test show-config |
-  jq '.services | keys')
-  ⎿  apps
-     docker-compose.yaml
-     libs
-     node_modules
-     … +25 lines (ctrl+o to expand)
+● Bash(ls -a && cat stackctl.config.ts && pnpm stackctl --profile test
+  show-config | jq '.services | map_values({tags, port, command})')
+  ⎿  .
+     ..
+     .claude
+     .env
+     … +178 lines (ctrl+o to expand)
 
-● Test profile exists, no session running. Start a test session of the
-  backend in the background.
+● Bash(cat apps/backend/package.json apps/worker/package.json
+  apps/worker/Makefile .env.test; ls -R apps/backend apps/worker | grep -v
+  node_modules; grep -rnE "startStack|localhost|BACKEND_PORT|DATABASE"…
+  ⎿  {
+       "name": "@example/backend",
+       "private": true,
+       "type": "module",
+     … +80 lines (ctrl+o to expand)
 
-● Bash(npx stackctl --profile test --headless -s backend)
-  ⎿  Running in the background (↓ to manage)
+● Running the `backend` service's tests in the `test` profile, so they
+  don't touch your development database.
 
-● Bash(npx stackctl --profile test wait && npx stackctl --profile test run
-  backend test)
-  ⎿  stackctl: waiting for backend to be healthy
+● Bash(pnpm stackctl --profile test run --needs backend backend test)
+  ⎿  stackctl: finding or starting a session: backend
+     stackctl: session up (pid 5373, control port 14059)
+     stackctl: waiting for backend to be healthy
      stackctl: everything is healthy
-     test session ready: pid 66053, control API on 14045, log node_module…
-     ✔ lists the todos (81.360709ms)
+     ✔ lists the todos (67.830333ms)
      … +10 lines (ctrl+o to expand)
 
-● Bash(npx stackctl --profile test stop)
-  ⎿  stopped test session (pid 66053)
+● The backend's tests pass: 3 of 3, with no failures or skips.
 
-● All 3 backend tests passed:
+  I ran them with `pnpm stackctl --profile test run --needs backend
+  backend test`. This uses the `test` profile, with its own database and
+  ports, and waited for `backend` to be healthy first.
 
-  - lists the todos
-  - rejects a todo without a title
-  - adds a todo, completes it and deletes it
-
-  I ran them in stackctl's `test` profile. I started a test session for
-  the backend, ran `stackctl --profile test run backend test`, then
-  stopped the session. The development session wasn't running, and I
-  didn't touch it.
+  I took "the backend" to mean the `backend` service. The `worker` service
+  (Go) is also tagged `backend`, but I didn't run any tests for it.
 ```
 
 </llm-only>

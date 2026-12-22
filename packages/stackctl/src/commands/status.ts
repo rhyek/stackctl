@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { SessionStatus } from '../control-client';
 import { currentProfile } from '../env-base';
-import { type EventBy, type EventLine, currentEventsPath, localTime } from '../event-log';
+import { type EventLine, currentEventsPath, describeBy, localTime } from '../event-log';
 import { findSession } from '../find-session';
 import { sdkResultRequested, writeSdkResult } from '../sdk-result';
+import { describeUser } from '../session-users';
 
 // `stackctl status`: the profile's session as it is now, and what last acted on it, from its event
 // log. Strictly read-only, like `logs`: it reads the session record and asks `GET /query/status`,
@@ -101,6 +102,8 @@ function whatOf(line: EventLine): string {
       return `${line.cause}, after ${duration(line.durationMs)}${line.error === undefined ? '' : `: ${line.error}`}`;
     case 'service-exit':
       return `${line.service} exited ${line.signal ? `on ${line.signal}` : `with code ${String(line.exitCode)}`}`;
+    case 'session-user':
+      return `${line.action}: ${describeBy(line.user)}`;
     case 'env-change':
       return `.env in ${line.dir}: restarts ${line.services.join(', ') || 'nothing running'}`;
     default:
@@ -132,22 +135,7 @@ function outcomeOf(line: Extract<EventLine, { phase: 'end' }>): string {
   }
 }
 
-/** Who asked, in a few words: `key r`, `control API (curl/8.7.1)`, `cli: infra restart -s db (a person)`. */
-export function describeBy(by: EventBy): string {
-  switch (by.kind) {
-    case 'ui':
-      return `key ${by.key}`;
-    case 'control-api':
-      return `control API${by.userAgent ? ` (${by.userAgent})` : ''}`;
-    case 'cli':
-      return `cli: ${by.argv.join(' ')} (${by.agent ? 'an agent' : 'a person'})`;
-    case 'sdk':
-      return `sdk: node ${by.argv.join(' ')} (${by.agent ? 'an agent' : 'a person'})`;
-    case 'session':
-      return 'the session';
-  }
-}
-
+/** How long, in a few characters: `240ms`, `12.3s`, `2m10s`. */
 function duration(ms: number): string {
   if (ms < 1000) {
     return `${String(ms)}ms`;
@@ -192,6 +180,7 @@ export function sessionLines(
   status: SessionStatus,
   port: number,
   startedAt: number | undefined,
+  now = Date.now(),
 ): string[] {
   const at = startedAt ? when(localTime(new Date(startedAt))) : null;
   const ids = `pid ${String(status.pid)}, control port ${String(port)}`;
@@ -217,6 +206,13 @@ export function sessionLines(
   Object.entries(status.infra ?? {}).forEach(([service, state], i) => {
     lines.push(`${i === 0 ? 'infra   ' : ''.padEnd(8)}  ${service.padEnd(name)}  ${state}`);
   });
+  status.users.forEach((user, i) => {
+    const pid = user.pid === null ? '' : `pid ${String(user.pid)}, `;
+    lines.push(`${i === 0 ? 'users' : ''.padEnd(5)}     ${describeUser(user)}, ${pid}for ${duration(now - Date.parse(user.since))}`); // oxfmt-ignore
+  });
+  if (status.endsUnused && status.users.length > 0) {
+    lines.push('          the session stops once they have all exited');
+  }
   if (status.logFile) {
     lines.push(`log       ${path.relative(process.cwd(), status.logFile)}`);
   }

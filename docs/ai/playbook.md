@@ -100,15 +100,15 @@ Tests that call the services need them running, in the test profile: its own por
 database, so a test never writes to the data you develop with.
 
 1. **Find the test profile:** a `.env.test` beside `stackctl.config.ts`. Without one, ask.
-2. **Start a test session** of the services the tests call, as in [Start a stack](#start-a-stack):
-   `stackctl --profile test --headless -s api` in the background, then `stackctl --profile test
-   wait`. It runs beside a development session when the services it starts have ports of their
-   own in the test profile.
-3. **Run the tests in its environment:** `stackctl --profile test run api test`.
-4. **Stop it:** `stackctl --profile test stop`.
+2. **Run the tests with the services they call:**
+   `stackctl --profile test run --needs api api test`. It uses the test session running, or
+   starts one, waits until `api` is healthy, and runs `api`'s `test` script in its environment.
 
-A suite that calls [`startStack()`](../guide/testing.md#in-a-test-runner) starts its own session:
-just run it. Never run tests against the development session.
+Nothing to start or stop: other agents and suites can use the same session at once, and it ends
+with the last of them.
+
+A suite that calls [`startStack()`](../guide/testing.md#in-a-test-runner) gets its own stack: just
+run it. Never run tests against the development session.
 
 ## Drive a running session
 

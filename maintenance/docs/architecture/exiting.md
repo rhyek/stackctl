@@ -35,6 +35,7 @@ Related: the rendering model (alternate screen, why the shutdown frame collapses
 | **Ctrl+C during startup or after a failed startup** | `ui-state` `quit` with the phase not `running`: `shutdown` at once, no confirmation                                          |
 | **`SIGHUP` / `SIGINT` / `SIGTERM`**       | `installShutdownSignals`, installed at the very start of `Session.start()` (before the takeover) → `shutdown('signal')`                |
 | **Control API `/command/quit`**           | the control server's `quitHandler`, with the request as `by` → `requestQuit(by, 'quit')`; the response is held until the session acks it |
+| **The last process attached leaves**, or a forked session's starter exits | `SessionUsers` → `shutdown('unused')`, or the closed channel → `SIGTERM` (`cli.ts`). A starter's exit shows up as both, in either order: `endsWithStarter` (`session-users.ts`) lets only the first end the session, since a second request is a hard kill |
 | **Headless startup failure**              | `runHeadless` sees the phase `failed` after `start()` → `shutdown('startup-failed')`                                                   |
 | **A second request while shutting down**  | any of the above re-entering `shutdown()` → the hard kill (below)                                                                     |
 

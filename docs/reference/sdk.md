@@ -86,6 +86,8 @@ await startStack({ profile: 'test', tags: ['browser'] });
 | `profile`      | as the CLI resolves it | The profile.                                                               |
 | `workspaceDir` | nearest config         | The directory holding `stackctl.config.ts`, relative or absolute.          |
 | `waitTimeout`  | `300`                  | Seconds to wait for everything to be healthy.                              |
+| `detached`     | `false`                | The session outlives this process, until the last one attached to it exits. |
+| `attachExisting` | `false`              | Use the session running in the profile, if there is one, adding the services it lacks. |
 | `killOthers`   | `false`                | Quit a session already running in the profile, as `--kill-others` does.    |
 | `env`          | `stackEnvironment()`   | The environment the session starts with.                                   |
 
@@ -96,25 +98,29 @@ It resolves with:
 | `origins`         | Each configured service's [public origin](../config/urls.md), by name.                  |
 | `domain`          | The reverse proxy's canonical domain, or `null` without one.                            |
 | `services`        | What the session runs: the services asked for and their deps.                           |
-| `session`         | `'started'`: this call started it, and it ends with this process. `'attached'`: from [`attach()` or `wait()`](#attach-and-wait). |
+| `session`         | `'started'`: this call started it. `'attached'`: it was running already.                |
 | `control`         | A [control API client](./control-api.md#the-client) for the session.                    |
-| `stop()`          | Quits the session, resolving once it has exited.                                        |
+| `stop()`          | Closes the session, even if other processes are attached to it, resolving once it has exited. |
+| `release()`       | Stops using the session, which stops if nobody else uses it. Usually not needed: a process that exits calls it automatically. |
 | `status()`        | [`status()`](#session-commands) of this session's profile.                              |
 | `service`         | [`service.start`, `stop` and `restart`](#service) on this session.                       |
 | `pid`, `port`     | The session's process and its control-API port.                                         |
 | `profile`, `profileSource`, `logFile` | The session's profile, where it came from, and its log.             |
 
-- **The session ends with the calling process**, however that ends.
+- **The session ends with the calling process**, however that ends, unless it is `detached`. See
+  [Share one stack between suites](../guide/testing.md#share-one-stack-between-suites).
+- **`attachExisting` rejects when the config has changed** since the session started, naming what
+  differs. A session started from a shell keeps running after the processes attached to it exit.
 - **Healthy** means running and passing its healthcheck. A service with no healthcheck must
   stay up for a second. A service with [lifecycle hooks](../config/lifecycle.md) is healthy once
   its `afterStart` and `afterReady` have finished too.
 - **A service with `autostart: false` stays stopped** and isn't waited on. Start it with
   `stack.control.command.service.start(name)`.
-- **It rejects** when a session of the profile is already running (unless `killOthers`), when
-  the session exits or a service stops while starting, at once when a
+- **It rejects** when a session of the profile is already running (unless `attachExisting` or
+  `killOthers`), when the session exits or a service stops while starting, at once when a
   [start hook failed](../config/lifecycle.md) a service or the session's start
   fails, with the hook's error, or when `waitTimeout` passes
-  (`not ready after 300s: worker`). The session is stopped first, and the error has the
+  (`not ready after 300s: worker`). A session only it uses is stopped first, and the error has the
   log's path.
 
 ### `stackEnvironment`
@@ -162,7 +168,7 @@ await stack.service.restart({ services: ['api'] });
   recorded doesn't answer, and otherwise waits until it is ready, as `startStack()` does.
 - **`wait` waits for the session to start too**, as [`stackctl wait`](./cli.md#stackctl-wait)
   does.
-- **An attached session doesn't end with this process.** Its `stop()` quits it.
+- **An attached session doesn't end with this process.** Its `stop()` closes it for everyone.
 
 ## Session commands
 

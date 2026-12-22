@@ -36,6 +36,12 @@ export type ProfileSource = 'flag' | 'env' | 'ci' | 'default';
 export const DETACHED_SESSION_VAR = 'STACKCTL_DETACHED_SESSION';
 
 /**
+ * {@link DETACHED_SESSION_VAR}'s value for the session `startStack({ detached: true })` forks:
+ * once its channel closes it runs on for the processes that use it, and ends with none.
+ */
+export const DETACHED_FOR_USERS = 'users';
+
+/**
  * Set in the environment of the session `start --detach` forks: the directory a relative `-s`
  * path resolves against, as it would have for the command that was typed. The session is given
  * `--workspace-dir`, which would otherwise make it the root. The CLI deletes it as it starts.
