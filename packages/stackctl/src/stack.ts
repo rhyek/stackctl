@@ -3,21 +3,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { startedByAgent } from './agent-detection';
 import type { WaitedSession } from './commands/wait';
 import type {
   ControlClient,
   SessionEvent,
   SessionServiceStatus,
   SessionStartHooks,
+  SessionStatus,
 } from './control-client';
 import {
+  DETACHED_FOR_USERS,
   DETACHED_SESSION_VAR,
   type ProfileSource,
   assertSdkCall,
   assertStringArrays,
 } from './env-base';
-import { eventsFileBeside, sessionEndIn } from './event-log';
+import { type EventBy, eventsFileBeside, sdkCaller, sessionEndIn } from './event-log';
 import type { InfraStatus } from './infra/control';
+import { isProcessAlive } from './process-info';
 import type { ServiceName } from './register';
 import { retryAdvice } from './retry-advice';
 import { flagArgs, selectionArgs } from './sdk/cli-child';
@@ -30,10 +35,13 @@ import {
   status,
   stop as stopSession,
 } from './sdk/session';
+import type { SessionHold } from './session-hold';
+import { HANDOFF_FORCE_KILL_MS } from './shutdown-timing';
 
-// `startStack()`: a headless session forked as this process's child, for a test suite's setup. It
-// runs the CLI rather than stackctl in-process, so the config loads in a process of its own and
-// the caller's module state and environment are left alone. The session ends with this process.
+// `startStack()`: a headless session forked by this process, for a test suite's setup, or one
+// already running that this process attaches to. It runs the CLI rather than stackctl in-process, so
+// the config loads in a process of its own and the caller's module state and environment are left
+// alone. Either way this process is one of the session's users (`session-users.ts`) until it exits.
 
 /** The options of {@link StartStackOptions}, checked at runtime since a JavaScript caller bypasses the types. */
 const START_STACK_OPTIONS = [
@@ -43,6 +51,8 @@ const START_STACK_OPTIONS = [
   'workspaceDir',
   'waitTimeout',
   'killOthers',
+  'detached',
+  'attachExisting',
   'env',
 ];
 
@@ -65,9 +75,22 @@ export interface StartStackOptions<P extends string = ServiceName> {
   waitTimeout?: number;
   /**
    * Quit a session of the profile already running in the workspace, and start this one in its
-   * place, as `--kill-others` does. Without it, a running one fails the call.
+   * place, as `--kill-others` does. Without it, or `attachExisting`, a running one fails the call.
    */
   killOthers?: boolean;
+  /**
+   * Don't tie the session to this process: it runs for as long as any process uses it, and stops
+   * once the last one has exited (see {@link Stack.release}). Without it, the session also ends
+   * with this process, whoever else uses it. It says nothing of a session attached to with
+   * `attachExisting`: whoever started that one decided. Default `false`.
+   */
+  detached?: boolean;
+  /**
+   * Use a session of the profile already running in the workspace, adding the services it lacks,
+   * and start one only when there is none. Fails when that session was started with another config
+   * for these services. Default `false`: a running one fails the call.
+   */
+  attachExisting?: boolean;
   /**
    * The environment the session starts with. Default: this process's, without what a package
    * manager script and a test runner add to it (see {@link stackEnvironment}). Given, it is used
@@ -78,8 +101,8 @@ export interface StartStackOptions<P extends string = ServiceName> {
 
 export interface Stack<P extends string = ServiceName> {
   /**
-   * `started`: the session `startStack()` started, which ends with this process. `attached`: one
-   * already running, from `attach()` or `wait()`, which doesn't.
+   * `started`: the session this `startStack()` started. `attached`: one already running, from
+   * `startStack({ attachExisting: true })`, `attach()` or `wait()`.
    */
   session: 'started' | 'attached';
   /** The session's pid. */
@@ -110,8 +133,21 @@ export interface Stack<P extends string = ServiceName> {
   domain: string | null;
   /** A client for the session's control API. */
   control: ControlClient<P>;
-  /** Quits the session, resolving once it has exited. */
+  /**
+   * Closes the session, resolving once it has exited. It closes even if other processes are
+   * attached to it using the SDK, whoever started it. To leave it running for them, just exit, or
+   * call {@link release}.
+   */
   stop(): Promise<void>;
+  /**
+   * Stops using the session, leaving it to the other processes attached to it. When there are none
+   * and `startStack()` started it, it stops, and this resolves once it has exited. A session
+   * started any other way keeps running.
+   *
+   * It is usually not necessary to call this: a process that exits, however it does, releases the
+   * session automatically. Call it in a process that keeps running after it is done with the stack.
+   */
+  release(): Promise<void>;
   /** The session now, and the last commands that acted on it, as the SDK's `status()`. */
   status(): Promise<StatusReport>;
   /** `stackctl service …` on this session, as the SDK's `service`. */
@@ -158,6 +194,27 @@ export async function stackFrom<P extends string = ServiceName>(
       `stackctl: the session on port ${String(ready.port)} did not report its config`,
     );
   }
+  const { holdSession } = await import('./session-hold');
+  const hold = await holdSession(ready.port, { ...thisProcess(), sessionId: now.sessionId ?? undefined }); // oxfmt-ignore
+  if (!hold) {
+    throw new Error(`stackctl: the ${ready.profile} session ended as this process attached to it`);
+  }
+  return attachedStack(ready, now, control, hold);
+}
+
+/** This process, as the sessions it uses list it. */
+const thisProcess = () => ({
+  pid: process.pid,
+  by: sdkCaller({ agent: startedByAgent(), cwd: process.cwd() }),
+});
+
+/** The stack of a session this process uses and didn't start. */
+function attachedStack<P extends string>(
+  ready: WaitedSession,
+  now: SessionStatus<P>,
+  control: ControlClient<P>,
+  hold: SessionHold,
+): Stack<P> {
   const where = { profile: ready.profile, workspaceDir: ready.workspaceDir };
   return {
     session: 'attached',
@@ -173,12 +230,38 @@ export async function stackFrom<P extends string = ServiceName>(
     stop: async () => {
       await stopSession(where);
     },
+    release: () => leaveSession(ready.pid, control, hold),
     ...sessionMethods(where),
   } as Stack<P>;
 }
 
-/** What a forked session sends its parent over the IPC channel. */
-export interface StackMessage {
+/** What a forked session sends its parent over the IPC channel: one of these. */
+export type StackMessage = StartedMessage | ExistingMessage;
+
+/** The parts of a resolved config two processes must agree on to share a session. */
+interface SharedConfig {
+  services: Record<string, unknown>;
+  infra?: unknown;
+  reverseProxy?: unknown;
+}
+
+/** With `attachExisting`: a session of the profile runs already, and none was started. */
+export interface ExistingMessage {
+  type: 'existing';
+  pid: number;
+  port: number;
+  sessionId: string | null;
+  /** The services asked for, less those with `autostart: false`. */
+  picked: string[];
+  /** {@link picked} and their deps: what the caller waits on. */
+  services: string[];
+  workspaceDir: string;
+  /** The config as it resolves now, for what these services need. */
+  expected: SharedConfig;
+}
+
+/** The session was started: its control API answers. */
+export interface StartedMessage {
   type: 'started';
   pid: number;
   /** Its control-API port, listening by now. */
@@ -191,6 +274,33 @@ export interface StackMessage {
    */
   services: string[];
 }
+
+/**
+ * Lets go of `hold`, and waits for the session (`pid`) to exit when that leaves nobody using one
+ * that runs for its users.
+ */
+async function leaveSession(
+  pid: number,
+  control: Pick<ControlClient, 'query'>,
+  hold: SessionHold,
+): Promise<void> {
+  hold.release();
+  const deadline = Date.now() + HANDOFF_FORCE_KILL_MS;
+  while (isProcessAlive(pid) && Date.now() < deadline) {
+    const now = await control.query.status();
+    const left = now !== null && !now.users.some((user) => user.id === hold.id);
+    if (left && !now.closing && (now.users.length > 0 || !now.endsUnused)) {
+      return;
+    }
+    await pause(LEAVE_POLL_MS);
+  }
+}
+
+/** How often a wait for a session to notice that a user left, and to exit, checks. */
+const LEAVE_POLL_MS = 50;
+
+/** How long to wait before trying again, when the session to attach to was on its way out. */
+const RETRY_MS = 100;
 
 /** How long to wait for health when `waitTimeout` doesn't say, in seconds. */
 const DEFAULT_WAIT_TIMEOUT_S = 300;
@@ -213,16 +323,22 @@ const OUTPUT_TAIL_LINES = 20;
  */
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
+/**
+ * A wait that keeps the process running: with no child of this process's to do that, it may be all
+ * the caller awaits.
+ */
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** Progress, on stderr. */
 const note = (message: string) => console.error(`stackctl: ${message}`);
 
 /**
- * Brings up a headless session with `services`, as this process's child, and waits until every one
- * of them, and the profile's infra, is healthy; one with `autostart: false` stays `stopped` and
- * isn't waited on. The session ends with this process, however it ends. A session of the profile
- * already running fails the call, unless `killOthers` quits it. Throws stackctl's error, with the
- * log's path, after quitting the session. Can't be called inside stackctl's own process (a config
- * or its callbacks).
+ * Brings up a headless session with `services` and waits until every one of them, and the
+ * profile's infra, is healthy; one with `autostart: false` stays `stopped` and isn't waited on. The
+ * session ends with this process, however it ends, unless `detached`. A session of the profile
+ * already running fails the call, unless `attachExisting` uses it or `killOthers` quits it. Throws
+ * stackctl's error, with the log's path, after letting go of the session. Can't be called inside
+ * stackctl's own process (a config or its callbacks).
  */
 export async function startStack<P extends string = ServiceName>(
   options: StartStackOptions<P>,
@@ -230,34 +346,150 @@ export async function startStack<P extends string = ServiceName>(
   // A config that started a stack as it loaded would fork a session that loads it again, and so on.
   assertSdkCall('startStack', options, START_STACK_OPTIONS);
   assertStringArrays('startStack', options, ['services', 'tags']);
-  const services = options.services ?? [];
-  const tags = options.tags ?? [];
-  if (services.length === 0 && tags.length === 0) {
+  if ((options.services ?? []).length === 0 && (options.tags ?? []).length === 0) {
     throw new Error('startStack: `services` or `tags` must name something');
   }
-  note(`starting a session: ${[...services, ...tags.map((tag) => `tag ${tag}`)].join(', ')}`);
-  const launched = await launchSession<P>({
-    args: startStackArgs(options),
-    cwd: process.cwd(),
-    env: options.env ?? stackEnvironment(),
-    waitTimeout: options.waitTimeout ?? DEFAULT_WAIT_TIMEOUT_S,
-    detached: false,
-    end: (session) => endChild(session),
-  }).catch((error: unknown) => {
-    throw error instanceof SessionStartError ? new Error(error.message) : error;
-  });
-  const { child, control } = launched;
-  const stop = () => endChild(launched);
-  // From here the session needn't keep this process running: it ends when this process does.
-  child.unref();
-  child.channel?.unref();
-  return {
-    session: 'started',
-    ...launched.ready,
-    control,
-    stop,
-    ...sessionMethods({ profile: launched.ready.profile, workspaceDir: launched.workspaceDir }),
-  } as Stack<P>;
+  if (options.attachExisting && options.killOthers) {
+    throw new Error('startStack: `attachExisting` and `killOthers` exclude each other');
+  }
+  return openStack(options, { ...thisProcess(), cwd: process.cwd() });
+}
+
+/** {@link startStack} for `user`, its options checked: what `exec --needs` runs too. */
+export async function openStack<P extends string = ServiceName>(
+  options: StartStackOptions<P>,
+  user: { pid: number; by: EventBy; cwd: string },
+): Promise<Stack<P>> {
+  const { cwd, ...holder } = user;
+  const { createControlClient } = await import('./control-client');
+  const waitTimeout = options.waitTimeout ?? DEFAULT_WAIT_TIMEOUT_S;
+  const deadline = Date.now() + waitTimeout * 1000;
+  const named = [...(options.services ?? []), ...(options.tags ?? []).map((tag) => `tag ${tag}`)];
+  note(`${options.attachExisting ? 'finding or ' : ''}starting a session: ${named.join(', ')}`);
+  for (;;) {
+    const launched = await launchOrFind<P>({
+      args: startStackArgs(options),
+      cwd,
+      env: options.env ?? stackEnvironment(),
+      waitTimeout: Math.max(1, (deadline - Date.now()) / 1000),
+      detached: options.detached ? 'users' : false,
+      holder,
+      end: (session) =>
+        options.detached && session.hold
+          ? leaveSession(
+              session.started.pid,
+              createControlClient(session.started.port),
+              session.hold,
+            )
+          : endChild(session),
+    }).catch((error: unknown) => {
+      throw error instanceof SessionStartError ? new Error(error.message) : error;
+    });
+    if ('existing' in launched) {
+      const stack = await attachTo<P>(launched.existing, holder, { deadline, timeoutMs: waitTimeout * 1000 }); // oxfmt-ignore
+      if (stack) {
+        return stack;
+      }
+      // It ended meanwhile: the next try finds another, or starts one.
+      if (Date.now() >= deadline) {
+        throw new Error(`stackctl: no session came up within ${String(waitTimeout)}s`);
+      }
+      await pause(RETRY_MS);
+      continue;
+    }
+    const { child, control, hold, started } = launched;
+    // From here the session needn't keep this process running: it ends when its users do.
+    child.unref();
+    child.channel?.unref();
+    return {
+      session: 'started',
+      ...launched.ready,
+      control,
+      stop: () => endChild(launched),
+      release: () => leaveSession(started.pid, control, hold!),
+      ...sessionMethods({ profile: launched.ready.profile, workspaceDir: launched.workspaceDir }),
+    } as Stack<P>;
+  }
+}
+
+/**
+ * Attaches this process to the running session `existing` names, starts what it lacks, and waits
+ * for the services asked for and their deps, and for the session's own start hooks, which may
+ * prepare what they need: its `afterReady` waits for every service the session runs. `null` when
+ * the session ended first; throws, having let go of it, when it can't serve.
+ */
+async function attachTo<P extends string>(
+  existing: ExistingMessage,
+  holder: { pid: number; by: EventBy },
+  opts: { deadline: number; timeoutMs: number },
+): Promise<Stack<P> | null> {
+  const { pid, port, sessionId } = existing;
+  const [{ holdSession }, { createControlClient }] = await Promise.all([
+    import('./session-hold'),
+    import('./control-client'),
+  ]);
+  const hold = await holdSession(port, { ...holder, sessionId: sessionId ?? undefined });
+  if (!hold) {
+    return null;
+  }
+  note(`attached to the running session (pid ${String(pid)}, control port ${String(port)})`);
+  const control = createControlClient<P>(port);
+  const wanted = existing.services as P[];
+  try {
+    // Its infra may still be coming up: it has no services until then.
+    let now = await control.query.status();
+    while (!now?.services && Date.now() < opts.deadline) {
+      if (!now && !isProcessAlive(pid)) {
+        hold.release();
+        return null;
+      }
+      await pause(RETRY_MS);
+      now = await control.query.status();
+    }
+    if (!now?.services) {
+      throw new Error(`stackctl: the running session has no services yet, after ${String(opts.timeoutMs / 1000)}s`); // oxfmt-ignore
+    }
+    const differs = configDifferences(existing.expected, now.config);
+    if (differs.length > 0) {
+      throw new Error(
+        `stackctl: the running ${now.profile} session (pid ${String(pid)}) was started with another config: ${differs.join(', ')} changed since. ` +
+          `A session keeps the config it loaded: once nothing uses it, stackctl --profile ${now.profile} stop, then run this again`,
+      );
+    }
+    // The ones asked for first: each brings the deps it lacks.
+    for (const names of [existing.picked as P[], wanted]) {
+      const states = (await control.query.status())?.services ?? {};
+      const missing = names.filter(
+        (name) => ((states as Partial<Record<string, string>>)[name] ?? 'stopped') === 'stopped',
+      );
+      const signal = AbortSignal.timeout(Math.max(1, opts.deadline - Date.now()));
+      await Promise.all(missing.map((name) => control.command.service.start(name, { signal })));
+    }
+    const why = await waitUntilHealthy(control, wanted, { ...opts, logFile: now.logFile ?? 'its log' }); // oxfmt-ignore
+    if (why !== undefined) {
+      throw new Error(`stackctl: ${why}`);
+    }
+    const { profile, profileSource, logFile } = now;
+    const { workspaceDir, services } = existing;
+    const ready = { pid, port, profile, profileSource, logFile, services, workspaceDir };
+    return attachedStack(ready, now, control, hold);
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
+}
+
+/** What of `expected` the running session's `config` resolves otherwise: `service api`, `infra`. */
+export function configDifferences(expected: SharedConfig, config: unknown): string[] {
+  const running = config as SharedConfig;
+  const same = (a: unknown, b: unknown) => isDeepStrictEqual(a ?? null, b ?? null);
+  return [
+    ...Object.keys(expected.services)
+      .filter((name) => !same(expected.services[name], running.services[name]))
+      .map((name) => `service ${name}`),
+    ...(same(expected.infra, running.infra) ? [] : ['infra']),
+    ...(same(expected.reverseProxy, running.reverseProxy) ? [] : ['reverseProxy']),
+  ];
 }
 
 /** The arguments of the CLI that {@link startStack} forks for `options`. */
@@ -269,6 +501,7 @@ export function startStackArgs<P extends string>(options: StartStackOptions<P>):
     '--headless',
     ...selectionArgs(options),
     ...(options.killOthers ? ['--kill-others'] : []),
+    ...(options.attachExisting ? ['--attach-existing'] : []),
   ];
 }
 
@@ -292,12 +525,14 @@ export interface ForkedSession {
   /** Whether it has exited. */
   gone: () => boolean;
   /** Its control-API port and pid, once it has said it is up; null before. */
-  started: StackMessage | null;
+  started: StartedMessage | null;
+  /** This process's use of the session, for a `holder`. */
+  hold?: SessionHold;
 }
 
 /** A session {@link launchSession} brought up: still the caller's child, its channel open. */
 export type LaunchedSession<P extends string = ServiceName> = ForkedSession & {
-  started: StackMessage;
+  started: StartedMessage;
   control: ControlClient<P>;
   /** The workspace root: the directory holding the session's config. */
   workspaceDir: string;
@@ -324,32 +559,48 @@ export class SessionStartError extends Error {
   }
 }
 
+/** How {@link launchSession} starts a session. */
+interface LaunchOptions {
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  /** In seconds. */
+  waitTimeout: number;
+  detached: false | 'released' | 'users';
+  holder?: { pid: number; by: EventBy };
+  /** How many lines of the session's own output a failure quotes; default 20. */
+  outputTailLines?: number;
+  signal?: AbortSignal;
+  /** Ends a session that has said it is up; it may have exited by then. */
+  end: (session: ForkedSession & { started: StartedMessage }) => Promise<void>;
+}
+
 /**
  * Forks the CLI (`args`) as a headless session and waits until every service it runs, and the
  * profile's infra, is healthy: what `startStack()` and `start --detach` share. The session's output
  * goes to an unlinked file, never this process's stdio. Either way the session ends when its IPC
  * channel closes, as this process does however it ends. `detached` starts it in a process group
- * of its own, and has it stop ending with its channel once it is sent a `release` message
- * (`RELEASE_MESSAGE`), which the caller sends before it lets go.
+ * of its own: with `released`, it stops ending with its channel once it is sent a `release` message
+ * (`RELEASE_MESSAGE`), which the caller sends before it lets go; with `users`, the channel is
+ * closed as soon as `holder` uses the session, which then runs for its users. `holder` is who uses
+ * it from this process, if anyone.
  *
  * On a failure — it exits while starting, a selected service stops, `waitTimeout` passes, or
  * `signal` aborts — the session is ended (with `end` once it has said it is up, by signals before)
  * and a {@link SessionStartError} is thrown. On success the child is still referenced, and its
  * channel open: what's left is the caller's to let go of.
  */
-export async function launchSession<P extends string = ServiceName>(opts: {
-  args: string[];
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  /** In seconds. */
-  waitTimeout: number;
-  detached: boolean;
-  /** How many lines of the session's own output a failure quotes; default 20. */
-  outputTailLines?: number;
-  signal?: AbortSignal;
-  /** Ends a session that has said it is up; it may have exited by then. */
-  end: (session: ForkedSession & { started: StackMessage }) => Promise<void>;
-}): Promise<LaunchedSession<P>> {
+export async function launchSession<P extends string = ServiceName>(
+  opts: LaunchOptions,
+): Promise<LaunchedSession<P>> {
+  // Only a `start --attach-existing` finds one.
+  return (await launchOrFind<P>(opts)) as LaunchedSession<P>;
+}
+
+/** {@link launchSession}, or the running session it found, for a start with `--attach-existing`. */
+async function launchOrFind<P extends string>(
+  opts: LaunchOptions,
+): Promise<LaunchedSession<P> | { existing: ExistingMessage }> {
   const { createControlClient } = await import('./control-client');
   const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
   const timeoutMs = opts.waitTimeout * 1000;
@@ -362,12 +613,17 @@ export async function launchSession<P extends string = ServiceName>(opts: {
   try {
     child = fork(cli, opts.args, {
       cwd: opts.cwd,
-      env: opts.detached ? { ...opts.env, [DETACHED_SESSION_VAR]: '1' } : opts.env,
+      env: opts.detached
+        ? {
+            ...opts.env,
+            [DETACHED_SESSION_VAR]: opts.detached === 'users' ? DETACHED_FOR_USERS : '1',
+          }
+        : opts.env,
       // Not this process's flags, a test runner's loaders among them. The cap a session starts
       // itself over with otherwise: a forked one can't, its channel wouldn't survive it.
       execArgv: ['--max-semi-space-size=2'],
       stdio: ['ignore', output.fd, output.fd, 'ipc'],
-      detached: opts.detached,
+      detached: opts.detached !== false,
     });
   } finally {
     // The session holds the file from here: nothing is left on the disk whoever outlives whom.
@@ -424,8 +680,26 @@ export async function launchSession<P extends string = ServiceName>(opts: {
     throw new SessionStartError(`stackctl: ${reason}${tail ? `:\n${tail}` : ''}`, reason, null, tail, child.pid); // oxfmt-ignore
   }
 
-  const session = { child, exited, gone, started };
+  if (started.type === 'existing') {
+    output.remove();
+    await exited;
+    return { existing: started };
+  }
+
   const control = createControlClient<P>(started.port);
+  // Before anything else: from here on the session has this process for a user.
+  const { holdSession } = await import('./session-hold');
+  const hold = opts.holder
+    ? await holdSession(started.port, {
+        ...opts.holder,
+        sessionId: started.sessionId,
+        starter: true,
+      })
+    : null;
+  if (hold && opts.detached === 'users' && child.connected) {
+    child.disconnect();
+  }
+  const session = { child, exited, gone, started, ...(hold ? { hold } : {}) };
   const fail = async (error: string, sessionSaid = false): Promise<never> => {
     // Read before the session is ended, which it would then have exited for. What the session
     // said of its own failed start is the reason, wherever it was read: its events as they came,
@@ -451,6 +725,9 @@ export async function launchSession<P extends string = ServiceName>(opts: {
       started.pid,
     );
   };
+  if (opts.holder && !hold) {
+    return fail('the session took no users');
+  }
   note(`session up (pid ${String(started.pid)}, control port ${String(started.port)})`);
 
   const wanted = started.services as P[];
@@ -501,7 +778,7 @@ async function endChild({
   exited,
   gone,
   started,
-}: ForkedSession & { started: StackMessage }) {
+}: ForkedSession & { started: StartedMessage }) {
   if (gone()) {
     return;
   }

@@ -147,11 +147,14 @@ export type LifecycleEntry =
     }
   | {
       type: 'session-end';
-      cause: 'quit' | 'signal' | 'error';
+      /** `unused`: the last process using it left. */
+      cause: 'quit' | 'signal' | 'error' | 'unused';
       /** Why the session's start failed, when `cause` is `error` and it said why. */
       error?: string;
       durationMs: number;
     }
+  /** A process began or stopped using the session: `startStack()`, `attach()`, `exec --needs`. */
+  | { type: 'session-user'; action: 'attached' | 'left'; userPid: number | null; user: EventBy }
   /** A service's process exited, and stackctl hadn't stopped it. */
   | { type: 'service-exit'; service: string; exitCode: number | null; signal: string | null }
   /** A `.env` file in `dir` (relative to the workspace) changed: `services` restart. */
@@ -234,7 +237,7 @@ export function sdkCaller(opts: { agent: boolean; cwd: string }): SdkBy {
 }
 
 /** An SDK caller's `by` with its script and directory relative to `root`. */
-function relativeTo(root: string, by: SdkBy): SdkBy {
+export function relativeTo(root: string, by: SdkBy): SdkBy {
   const [script, ...args] = by.argv;
   const relative = (to: string) => path.relative(root, to) || '.';
   return {
@@ -250,6 +253,22 @@ function relativeTo(root: string, by: SdkBy): SdkBy {
  */
 export function sdkBy(root: string, opts: { agent: boolean; cwd: string }): EventBy {
   return relativeTo(root, sdkCaller(opts));
+}
+
+/** Who asked, in a few words: `key r`, `control API (curl/8.7.1)`, `cli: infra restart -s db (a person)`. */
+export function describeBy(by: EventBy): string {
+  switch (by.kind) {
+    case 'ui':
+      return `key ${by.key}`;
+    case 'control-api':
+      return `control API${by.userAgent ? ` (${by.userAgent})` : ''}`;
+    case 'cli':
+      return `cli: ${by.argv.join(' ')} (${by.agent ? 'an agent' : 'a person'})`;
+    case 'sdk':
+      return `sdk: node ${by.argv.join(' ')} (${by.agent ? 'an agent' : 'a person'})`;
+    case 'session':
+      return 'the session';
+  }
 }
 
 /** A session's `session-end` line. */

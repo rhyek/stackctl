@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { SessionStatus } from './control-client';
+import type { EventBy } from './event-log';
 import { preflightTakeover, resolveTakeover, type PreflightDeps } from './takeover';
 
 const CONFIG = '/ws/stackctl.config.ts';
@@ -28,6 +29,9 @@ function status(over: Partial<SessionStatus> = {}): SessionStatus {
     sessionReady: false,
     sessionError: null,
     sessionStartHooks: 'none',
+    users: [],
+    endsUnused: false,
+    closing: false,
     config: null,
     reverseProxy: null,
     ...over,
@@ -45,6 +49,7 @@ describe('resolveTakeover', () => {
               runningStartedByAgent,
               selfStartedByAgent,
               isInteractive,
+              inUse: false,
             }),
           ).toBe('kill');
         }
@@ -59,8 +64,15 @@ describe('resolveTakeover', () => {
         runningStartedByAgent: true,
         selfStartedByAgent: true,
         isInteractive: false,
+        inUse: false,
       }),
     ).toBe('kill');
+  });
+
+  test("will not let an agent replace another agent's session while something uses it", () => {
+    const agents = { killOthers: false, runningStartedByAgent: true, selfStartedByAgent: true };
+    expect(resolveTakeover({ ...agents, isInteractive: false, inUse: true })).toBe('error');
+    expect(resolveTakeover({ ...agents, killOthers: true, isInteractive: false, inUse: true })).toBe('kill'); // oxfmt-ignore
   });
 
   test('will not let an agent take over a session a person started', () => {
@@ -70,6 +82,7 @@ describe('resolveTakeover', () => {
         runningStartedByAgent: false,
         selfStartedByAgent: true,
         isInteractive: false,
+        inUse: false,
       }),
     ).toBe('error');
   });
@@ -81,6 +94,7 @@ describe('resolveTakeover', () => {
         runningStartedByAgent: true,
         selfStartedByAgent: false,
         isInteractive: false,
+        inUse: false,
       }),
     ).toBe('error');
   });
@@ -93,6 +107,7 @@ describe('resolveTakeover', () => {
           runningStartedByAgent,
           selfStartedByAgent: false,
           isInteractive: true,
+          inUse: false,
         }),
       ).toBe('prompt');
     }
@@ -117,6 +132,30 @@ describe('preflightTakeover', () => {
       ...over,
     };
   }
+
+  test('names who uses the session it refuses to quit', async () => {
+    const by: EventBy = { kind: 'cli', argv: ['exec', '--needs', 'api', '--', 'go', 'test'], cwd: 'contract', agent: true }; // oxfmt-ignore
+    const users = [{ id: 1, pid: 7, since: '2026-12-22T10:00:00.000Z', by }];
+    const result = await preflightTakeover({
+      configPath: CONFIG,
+      killOthers: false,
+      deps: deps({
+        queryRunning: async () => status({ startedByAgent: true, users }),
+        isInteractive: () => false,
+        selfStartedByAgent: () => true,
+      }),
+    });
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('in use by cli: exec --needs api -- go test (an agent) in contract') }); // oxfmt-ignore
+  });
+
+  test('says which session a start may replace', async () => {
+    const result = await preflightTakeover({
+      configPath: CONFIG,
+      killOthers: false,
+      deps: deps({ queryRunning: async () => status({ sessionId: '17' }) }),
+    });
+    expect(result).toEqual({ ok: true, replaces: '17' });
+  });
 
   describe('a session recorded alive that does not answer as itself', () => {
     const hung = { kind: 'unresponsive', pid: 4242, port: 14082, reason: 'hung' } as const;
@@ -156,7 +195,7 @@ describe('preflightTakeover', () => {
           },
         }),
       });
-      expect(result).toEqual({ ok: true });
+      expect(result).toMatchObject({ ok: true });
       expect(checked).toEqual([['/ws', 'development', 4242]]);
       expect(killed).toEqual([4242]);
     });
@@ -223,7 +262,7 @@ describe('preflightTakeover', () => {
         },
       }),
     });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
   });
 
   test('proceeds without asking when the running instance is a different project', async () => {
@@ -238,7 +277,7 @@ describe('preflightTakeover', () => {
         },
       }),
     });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
   });
 
   test('proceeds when the prompt is accepted', async () => {
@@ -248,7 +287,7 @@ describe('preflightTakeover', () => {
         killOthers: false,
         deps: deps({ askToQuit: async () => true }),
       }),
-    ).toEqual({ ok: true });
+    ).toMatchObject({ ok: true });
   });
 
   test('stops when the prompt is declined', async () => {
@@ -289,7 +328,7 @@ describe('preflightTakeover', () => {
           },
         }),
       }),
-    ).toEqual({ ok: true });
+    ).toMatchObject({ ok: true });
   });
 
   test('treats a pre-0.7.0 instance (no startedByAgent) as human-started', async () => {
@@ -320,7 +359,7 @@ describe('preflightTakeover', () => {
         },
       }),
     });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
   });
 
   test('names the profile of the session it would quit', async () => {
@@ -348,7 +387,7 @@ describe('preflightTakeover', () => {
           },
         }),
       }),
-    ).toEqual({ ok: true });
+    ).toMatchObject({ ok: true });
   });
 
   test('probes the configured apiPort when one is pinned', async () => {

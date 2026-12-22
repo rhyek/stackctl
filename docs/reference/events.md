@@ -112,6 +112,7 @@ What the session does on its own.
 | `type`          | Fields                                                                     |
 | --------------- | -------------------------------------------------------------------------- |
 | `session-start` | `services`, `headless`, `startedByAgent`, `argv`, `version`, `logFile`, `replaced`: the `sessionId` it took over, or `null` |
-| `session-end`   | `cause` (`quit`, `signal`, `error`), `durationMs`; `error`, why its start failed, when `cause` is `error` |
+| `session-user`  | `action` (`attached`, `left`), `userPid`, `user`: a process attached to the session, or exited |
+| `session-end`   | `cause` (`quit`, `signal`, `error`, or `unused` when the last process attached to it exited), `durationMs`; `error`, why its start failed, when `cause` is `error` |
 | `service-exit`  | `service`, `exitCode`, `signal`: its process exited, and stackctl hadn't stopped it |
 | `env-change`    | `dir`: where a `.env` file changed, `services`: the ones it restarts. None for what a service's own `beforeStart` wrote. |

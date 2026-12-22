@@ -6,6 +6,7 @@ import type { InfraAction, InfraStatus } from './infra/control';
 import type { ServiceCallbacks } from './lifecycle/service-types';
 import type { ServiceName } from './register';
 import type { InstanceInfo } from './running';
+import type { SessionUser } from './session-users';
 import {
   QUIT_REQUEST_TIMEOUT_MS,
   SERVICE_START_REQUEST_TIMEOUT_MS,
@@ -100,6 +101,15 @@ export interface SessionStatus<P extends string = ServiceName> {
    * `none` before the manager attaches, and from an older session, which reports none.
    */
   sessionStartHooks: SessionStartHooks;
+  /**
+   * The processes using the session: each `startStack()`, `attach()`, `wait()` and `exec --needs`
+   * still running, oldest first.
+   */
+  users: SessionUser[];
+  /** Whether the session ends once the last of its `users` has left: `startStack()`'s does. */
+  endsUnused: boolean;
+  /** Whether the session is shutting down. */
+  closing: boolean;
   /** The resolved config, or null before the manager attaches. */
   config: unknown;
   /**
@@ -297,6 +307,9 @@ export function createControlClient<P extends string = string>(
         sessionReady: body.sessionReady === true,
         sessionError: typeof body.sessionError === 'string' ? body.sessionError : null,
         sessionStartHooks: isSessionStartHooks(body.sessionStartHooks) ? body.sessionStartHooks : 'none', // oxfmt-ignore
+        users: Array.isArray(body.users) ? (body.users as SessionUser[]) : [],
+        endsUnused: body.endsUnused === true,
+        closing: body.closing === true,
         config: body.config ?? null,
         reverseProxy: (body.reverseProxy ?? null) as SessionStatus<P>['reverseProxy'],
       };

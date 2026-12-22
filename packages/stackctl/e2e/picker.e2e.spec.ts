@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { isProcessAlive } from '../src/process-info';
 import { PORTS } from './fixture';
+import { CliProcess } from './processes';
 import { Pty } from './pty';
 import { allRunning, expectTerminalRestored, fixtureWorkspace } from './suite';
 
@@ -134,4 +136,23 @@ test('picker clicks toggle a row and explain a locked dependency; n clears; / fi
   expect(await pty.waitForExit()).toEqual({ code: 0, signal: null });
   expect(expectTerminalRestored(pty)).toContain('■ stackctl exited after');
   expect(sessionFolders()).toEqual(before);
+});
+
+test('a session that started while the picker was up is left alone, and the run screen says so', async () => {
+  const pty = await emptyPicker();
+  const other = await CliProcess.start(['--headless', '-s', 'worker'], { cwd: ws() });
+  await other.waitForOutput(/\[worker\s*\] worker listening on \d+/);
+  await cursorOn(pty, 'worker');
+  pty.press('space');
+  await pty.waitFor('◉ worker');
+  pty.press('enter');
+  await pty.waitFor(
+    `a development session of this workspace is already running (pid ${String(other.child.pid)})`,
+  );
+  pty.press('ctrl-c');
+  await pty.waitForExit();
+  expect(isProcessAlive(other.child.pid!)).toBe(true);
+  expect(other.stdout).not.toMatch(/shutting down/);
+  other.child.kill('SIGTERM');
+  await other.waitForExit();
 });

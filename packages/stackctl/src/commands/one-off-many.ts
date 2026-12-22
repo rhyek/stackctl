@@ -7,7 +7,7 @@ import { oneOffRecorder } from '../one-off/record';
 import type { OneOffAsk } from '../one-off/resolve';
 import { exitCodeOf } from '../scripts';
 import { oneOffLogDir } from '../session-files';
-import { type OneOffContext, loadManyForOneOff } from './one-off';
+import { type OneOffContext, loadManyForOneOff, needServices } from './one-off';
 
 // `stackctl exec` and `stackctl run` with `-s` and/or `-t`: the command in several services at
 // once.
@@ -54,6 +54,8 @@ export async function runOneOffMany(
       }
     }
   }
+
+  await needServices(context.needs, context);
 
   const nested = isNested();
   // Each command's two lines in the session's event log, as the single form writes them.

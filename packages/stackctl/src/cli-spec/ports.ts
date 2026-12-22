@@ -27,6 +27,10 @@ const BASE = {
   e2eProxy: 21087,
   /** The web UI server's spec (`src/webui/server.spec.ts`). */
   specWebui: 21095,
+  /** The shared-sessions spec's `api`, `admin` and `landing` services. */
+  sharedApi: 21096,
+  sharedAdmin: 21097,
+  sharedLanding: 21098,
   /** The first of the ten ports the end-to-end fixture may take (21080–21089). */
   e2eFirst: 21080,
 } as const;

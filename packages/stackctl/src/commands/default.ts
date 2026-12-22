@@ -1,7 +1,7 @@
 import { startedByAgent } from '../agent-detection';
 import { guidanceAtStart } from '../agent-guidance';
 import { getRegisteredPackages } from '../config';
-import { isCI } from '../env-base';
+import { type DETACHED_FOR_USERS, isCI } from '../env-base';
 import { resolveSelectedNames } from '../saved-selection';
 import { readOwnVersion } from '../skill';
 import { UnknownTagError } from '../tags';
@@ -24,6 +24,8 @@ export interface StartOptions {
   killOthers: boolean;
   /** `--detach`: a headless session that outlives the command, which waits until it is ready. */
   detach?: boolean;
+  /** `--attach-existing`: `startStack()` attaches to a running session in place of this one. */
+  attachExisting?: boolean;
   /** `--wait-timeout`, in seconds: how long `--detach` waits. */
   waitTimeout?: number;
 }
@@ -47,12 +49,12 @@ export function resolveSelectedNamesOrExit(
 
 /**
  * Starts the session the options ask for; a session ends by exiting the process. A relative `-s`
- * path resolves against `where.targetBase`; `where.detached` says this is the session
- * `start --detach` forked.
+ * path resolves against `where.targetBase`; `where.detached` says this is a session
+ * `start --detach` or `startStack({ detached: true })` forked.
  */
 export async function runDefaultAction(
   opts: StartOptions,
-  where: { targetBase: string; detached: boolean },
+  where: { targetBase: string; detached: boolean | typeof DETACHED_FOR_USERS },
 ): Promise<void> {
   await loadConfigOrExit();
   // A config may declare none, to set the environment of `exec` and `run` alone.

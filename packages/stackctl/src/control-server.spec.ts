@@ -5,9 +5,11 @@ import path from 'node:path';
 import { describe, expect, afterEach, test, vi } from 'vitest';
 import { createControlClient, type SessionEvent, type SessionStartHooks } from './control-client';
 import { startControlServer as startServer, type ControlManager } from './control-server';
-import { EventLog, type InfraCommandEntry, cliEventLog } from './event-log';
+import { type EventBy, EventLog, type InfraCommandEntry, cliEventLog } from './event-log';
 import { sessionId } from './running';
 import { sessionEventsPath } from './session-files';
+import { holdSession } from './session-hold';
+import { SessionUsers } from './session-users';
 import { waitUntilHealthy } from './stack';
 
 // Its spies are put back after each test, whatever config the suite runs under.
@@ -82,6 +84,53 @@ async function holdPort(): Promise<{ port: number; release: () => Promise<void> 
     release: () => new Promise((resolve) => holder.close(() => resolve())),
   };
 }
+
+describe('POST /attach', () => {
+  const by: EventBy = { kind: 'sdk', argv: ['/ws/run.ts'], cwd: '/ws/apps/web', agent: false };
+  const configPath = '/ws/stackctl.config.ts';
+
+  test('lists a user, its paths under the workspace, until it lets go', async () => {
+    const left = vi.fn();
+    const users = new SessionUsers({ left });
+    server = await startControlServer({ quitHandler: () => {}, port: 0, configPath, users }); // oxfmt-ignore
+    const client = createControlClient(server.port);
+    const hold = await holdSession(server.port, { sessionId: sessionId(), pid: 7, by });
+    expect((await client.query.status())?.users).toEqual([
+      { id: hold!.id, pid: 7, by: { ...by, argv: ['run.ts'], cwd: 'apps/web' }, since: expect.any(String) }, // oxfmt-ignore
+    ]);
+    hold!.release();
+    await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(1));
+    expect((await client.query.status())?.users).toEqual([]);
+  });
+
+  test('takes a client that says nothing of itself, and one that sends no JSON', async () => {
+    server = await startControlServer({ quitHandler: () => {}, port: 0, configPath });
+    const url = `http://127.0.0.1:${String(server.port)}/attach`;
+    const quit = new AbortController();
+    for (const body of [undefined, 'nonsense', '{"by":{"kind":"cli"}}']) {
+      const res = await fetch(url, { method: 'POST', body, signal: quit.signal });
+      expect(res.status).toBe(200);
+    }
+    const users = (await createControlClient(server.port).query.status())!.users;
+    expect(users).toMatchObject([1, 2, 3].map((id) => ({ id, pid: null, by: { kind: 'control-api' } }))); // oxfmt-ignore
+    quit.abort();
+  });
+
+  test('refuses one that means another session, and any once the session shuts down', async () => {
+    const users = new SessionUsers();
+    server = await startControlServer({ quitHandler: () => {}, port: 0, configPath, users });
+    expect(await holdSession(server.port, { sessionId: 'another' })).toBeNull();
+    users.close();
+    expect(await holdSession(server.port, {})).toBeNull();
+    expect((await createControlClient(server.port).query.status())?.closing).toBe(true);
+  });
+
+  test('there is no one to attach to where nothing listens', async () => {
+    const held = await holdPort();
+    await held.release();
+    expect(await holdSession(held.port, {})).toBeNull();
+  });
+});
 
 describe('binding its port', () => {
   test('a port taken before the bind is traded for the next one `nextPort` picks', async () => {
@@ -158,6 +207,9 @@ describe('control-server', () => {
       sessionReady: false,
       sessionError: null,
       sessionStartHooks: 'none',
+      users: [],
+      endsUnused: false,
+      closing: false,
       config: null,
       reverseProxy: null,
     });
@@ -230,6 +282,9 @@ describe('control-server', () => {
       sessionReady: true,
       sessionError: null,
       sessionStartHooks: 'none',
+      users: [],
+      endsUnused: false,
+      closing: false,
       config: { packages: [] },
       reverseProxy: null,
     });

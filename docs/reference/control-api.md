@@ -96,6 +96,9 @@ service runs.
   "sessionReady": false,
   "sessionError": null,
   "sessionStartHooks": "afterReady",
+  "users": [],
+  "endsUnused": false,
+  "closing": false,
   "config": {/* the resolved config */},
   "reverseProxy": {
     "port": 4000,
@@ -123,6 +126,9 @@ service runs.
 | `sessionReady`   | boolean           | `true` once every infra service is running, every service that isn't stopped is ready, and the session's own `afterStart` and `afterReady` have finished. |
 | `sessionError`   | string \| null    | Why the session's start failed after its services were started: its `afterStart` or `afterReady` threw (`session afterReady failed: <message>`), or another step of its start failed after that. |
 | `sessionStartHooks` | string        | Where the session's own `afterStart` and `afterReady` are: `none` (the config has neither), `afterStart` or `afterReady` (the one still to finish), `done` or `failed`. |
+| `users`          | array             | The processes attached to the session: each one's `pid`, command (`by`) and `since` when. |
+| `endsUnused`     | boolean           | Whether the session stops once the last of its `users` has exited.            |
+| `closing`        | boolean           | Whether it is shutting down.                                                 |
 | `config`         | object \| null    | The resolved config, as [`stackctl show-config`](./cli.md#stackctl-show-config) prints it. |
 | `reverseProxy`   | object \| null    | The proxy's port, domains and routes. `null` without one.                    |
 

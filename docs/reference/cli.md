@@ -136,7 +136,7 @@ it:
 | Situation                                    | What happens                            |
 | -------------------------------------------- | --------------------------------------- |
 | `--kill-others` passed                       | Quits the running session               |
-| Both sessions were started by a coding agent | Quits it                                |
+| Both sessions were started by a coding agent | Quits it, unless a process is attached to it |
 | A terminal is attached                       | Asks you to confirm                     |
 | No terminal to ask in                        | Refuses, exits `1`, leaves it running   |
 
@@ -352,6 +352,7 @@ guide covers both. Its log goes in the latest session's folder, under `commands/
 | ------------------------- | -------------------------------------------------------------------- |
 | `-s, --service <service>` | A service to run it in. Repeatable.                                  |
 | `-t, --tag <tag>`         | Every service with the tag. Repeatable.                              |
+| `--needs <service>`       | Have a service running and healthy first, in the profile's session or one it starts. Repeatable. |
 | `--ignore-sibling-error`  | Run every command to its end when one fails. Only with `-s` or `-t`. |
 
 - **`exec` needs the `--`.** Everything after it is the command.

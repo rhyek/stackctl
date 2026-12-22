@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import { startedByAgent } from '../agent-detection';
+import { getRegisteredPackages } from '../config';
 import { RESOLVE_ENV_FD } from '../env';
-import { currentProfile, isNested } from '../env-base';
+import { currentProfile, currentProfileSource, isNested } from '../env-base';
+import { errorMessage } from '../errors';
 import { commandBy } from '../event-log';
 import { oneOffRecorder } from '../one-off/record';
 import {
@@ -21,17 +23,59 @@ import {
   whereOf,
 } from '../one-off/resolve';
 import { CommandStartError, runOneOff } from '../one-off/run';
+import { startState } from '../relaunch';
 import { exitCodeOf } from '../scripts';
 import { oneOffLogDir } from '../session-files';
+import { openStack, stackEnvironment } from '../stack';
 import { UnknownTagError } from '../tags';
-import { type ResolvedTarget, TargetNotFoundError } from '../target';
+import { type ResolvedTarget, TargetNotFoundError, resolveServiceSelection } from '../target';
 import { loadedConfigOrExit } from './workspace';
 
 // `stackctl exec` and `stackctl run`: thin wrappers over the one-off resolver and runner the
 // SDK's `exec()` and `run()` use too. And the hidden command those two resolve through.
 
+/**
+ * `--needs`: makes sure `services` run in the profile's session, one already running or one
+ * started now, and that the session runs at least until this process exits. Exits `1` when they
+ * can't be made ready.
+ */
+export async function needServices(services: string[], context: OneOffContext): Promise<void> {
+  if (services.length === 0) {
+    return;
+  }
+  const root = process.cwd();
+  // The session starts from what this command was started with, not from the values loaded since.
+  const { env, cwd } = startState();
+  try {
+    const { names } = resolveServiceSelection(
+      { targets: services, tags: [] },
+      { root, services: getRegisteredPackages(), base: context.base },
+    );
+    await openStack(
+      {
+        services: names,
+        profile: currentProfileSource() === 'flag' ? currentProfile() : undefined,
+        workspaceDir: root,
+        env: stackEnvironment(env),
+        detached: true,
+        attachExisting: true,
+      },
+      {
+        pid: process.pid,
+        by: commandBy(root, { agent: startedByAgent(), invocationCwd: context.invocationCwd }),
+        cwd,
+      },
+    );
+  } catch (err) {
+    console.error(errorMessage(err));
+    process.exit(1);
+  }
+}
+
 /** Where `exec` and `run` were invoked. */
 export interface OneOffContext {
+  /** `--needs`: the services the command needs running. */
+  needs: string[];
   /** The directory stackctl was invoked in. */
   invocationCwd: string;
   /**
@@ -91,9 +135,11 @@ export async function runOneOffCommand(
   } catch (err) {
     exitOnOneOffError(err);
   }
+  await needServices(context.needs, context);
   // Inside a command stackctl runs, which logs and records it, nothing is left to do: this process
   // becomes the command. Returns only when it can't, and the command runs as a child instead.
-  if (isNested()) {
+  // Not with `--needs`: this process is what uses the session.
+  if (isNested() && context.needs.length === 0) {
     const { execInPlace } = await import('../one-off/in-place');
     await execInPlace(spec);
   }

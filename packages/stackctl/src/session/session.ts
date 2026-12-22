@@ -67,10 +67,12 @@ import {
   runSessionHook,
 } from '../session-lifecycle';
 import { acquireSession } from '../session-takeover';
+import { type SessionUser, SessionUsers, describeUser, trackUsers } from '../session-users';
 import { SHUTDOWN_GRACE_MS, STOP_HOOK_BUDGET_MS, STOP_SWEEP_MARGIN_MS } from '../shutdown-timing';
 import { installShutdownSignals } from '../signals';
 import { readOwnVersion } from '../skill';
 import type { StackMessage } from '../stack';
+import type { StartLock } from '../start-lock';
 import { bounded } from '../util';
 import type { WebuiServer, startWebuiServer } from '../webui/server';
 import { type GitBranchWatch, readGitBranch, followGitBranch } from './git-branch';
@@ -91,9 +93,10 @@ import type { SessionInfra, SessionPlan } from './types';
 
 /**
  * What ended a session: a signal, `/command/quit`, the person quitting the TUI (`user`, the run
- * screen's quit), or its owner following up on a failed startup.
+ * screen's quit), its owner following up on a failed startup, or the last process using it leaving
+ * (`unused`).
  */
-export type ShutdownReason = 'signal' | 'quit' | 'user' | 'startup-failed';
+export type ShutdownReason = 'signal' | 'quit' | 'user' | 'startup-failed' | 'unused';
 
 /** An infra service as the session shows it: its startup progress, then its live status. */
 export type SessionInfraState = InfraStatus | 'pending' | 'failed';
@@ -222,19 +225,22 @@ export interface ParentChannel {
 /**
  * Sends a forked session's parent its message, if the channel is still open. A parent that died
  * before it (`ERR_IPC_CHANNEL_CLOSED`, thrown or called back) is no failure of the session's: it
- * carries on, and is taken down as an orphaned child would be.
+ * carries on, and is taken down as an orphaned child would be. Resolves once the message is sent,
+ * or can't be.
  */
-export function tellParent(channel: ParentChannel, message: StackMessage): void {
-  if (!channel.connected || !channel.send) {
-    return;
-  }
-  try {
-    channel.send(message, () => {
-      /* a send the closing channel couldn't deliver */
-    });
-  } catch {
-    /* the channel closed between the check and the send */
-  }
+export function tellParent(channel: ParentChannel, message: StackMessage): Promise<void> {
+  return new Promise((resolve) => {
+    if (!channel.connected || !channel.send) {
+      resolve();
+      return;
+    }
+    try {
+      channel.send(message, () => resolve());
+    } catch {
+      // The channel closed between the check and the send.
+      resolve();
+    }
+  });
 }
 
 /** How often an interactive session reads its infra services' memory (a round of Docker calls). */
@@ -278,7 +284,7 @@ function defaultSignalGroup(pid: number, signal: NodeJS.Signals): void {
  * picked and their deps, less those that never start on their own (no dev command, or
  * `autostart: false`, picked or not), which stay `stopped`.
  */
-function servicesToWaitOn(names: string[]): string[] {
+export function servicesToWaitOn(names: string[]): string[] {
   return planSelection(names).order.filter((name) => {
     const pkg = findService(name);
     return definesDevScript(pkg) && pkg.autostart !== false;
@@ -362,6 +368,10 @@ export class Session implements ControlManager, DevReverseProxyManager {
   /** The profile's event log: what acts on the session, and what it does on its own. */
   private readonly events: EventLog;
   private startedAt = 0;
+  /** The processes using this session: the control server's `POST /attach`. */
+  private readonly users: SessionUsers;
+  /** Takes the profile's start lock, before the takeover. */
+  private readonly claim: ((signal: AbortSignal) => Promise<StartLock>) | undefined;
   /** The quit command under way, ended once the session has stopped. */
   private quitCommand: { end(result: { ok: boolean }): void } | null = null;
 
@@ -373,6 +383,13 @@ export class Session implements ControlManager, DevReverseProxyManager {
     forked: boolean;
     /** The session `start --detach` started: what the session's `beforeStart` gets as `mode`. */
     detached?: boolean;
+    /** A `startStack()` session: it ends once the last process using it has left. */
+    endsUnused?: boolean;
+    /**
+     * Takes the profile's start lock, or throws why this session may not start: held from before
+     * the takeover until the control API answers (`session-claim.ts`).
+     */
+    claim?: (signal: AbortSignal) => Promise<StartLock>;
     /**
      * Shown on a screen (the TUI): memory is sampled for the snapshot, and an acquisition that
      * fails falls back to a random control port instead of failing startup. Off for headless.
@@ -391,6 +408,18 @@ export class Session implements ControlManager, DevReverseProxyManager {
         ? 'afterReady'
         : 'none';
     this.seams = opts.seams ?? {};
+    this.claim = opts.claim;
+    this.users = trackUsers(
+      new SessionUsers({
+        endsSession: opts.endsUnused ?? false,
+        attached: (user) => this.userChanged('attached', user),
+        left: (user) => this.userChanged('left', user),
+        unused: () => {
+          this.supervisor.log.system.info('nothing uses this session any more');
+          void this.shutdown('unused');
+        },
+      }),
+    );
     this.signalGroup = this.seams.signalGroup ?? defaultSignalGroup;
     this.closed = new Promise((resolve) => {
       this.resolveClosed = resolve;
@@ -486,6 +515,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
     process.on('exit', this.exitHook);
     const log = this.supervisor.log.system;
     log.info(profileLine());
+    let lock: StartLock | undefined;
     try {
       if (this.interactive) {
         this.branch = (this.seams.watchBranch ?? followGitBranch)(() => this.changed());
@@ -504,6 +534,12 @@ export class Session implements ControlManager, DevReverseProxyManager {
       const readUsage = this.interactive
         ? (this.seams.usageReader ?? createUsageReader)().catch(() => null)
         : null;
+      if (this.claim) {
+        lock = await this.step(this.claim(this.startAbandon.signal));
+        if (this.closing) {
+          return;
+        }
+      }
       // The profile's session before this one, if alive: gone after the takeover, it was replaced.
       const before = readRunning(process.cwd());
       const prior = before && before.pid !== process.pid && isProcessAlive(before.pid) ? before : null; // oxfmt-ignore
@@ -559,6 +595,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
           configPath: this.configPath,
           logFile: this.logs.getLogFile(),
           reverseProxy: proxy,
+          users: this.users,
         }).then((started) => (this.server = started)),
       );
       if (this.closing) {
@@ -568,6 +605,8 @@ export class Session implements ControlManager, DevReverseProxyManager {
         // Its port was taken before the bind: clients find the session by the one it bound.
         updateRunning(getWorkspaceDir(), { port: server.port });
       }
+      // From here on another start finds this session.
+      lock?.release();
       // The web UI, once the port is this session's: a tab is a view of it from the first frame.
       const webui = getLoadedConfig()?.webui;
       if (webui) {
@@ -604,7 +643,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
           logFile: this.logs.getLogFile(),
           services: servicesToWaitOn([...this.plan.picked]),
         };
-        tellParent(this.seams.parentChannel ?? process, message);
+        void tellParent(this.seams.parentChannel ?? process, message);
       }
 
       // The session's own step, once any session it replaced has quit, and before its infra. Like
@@ -645,6 +684,8 @@ export class Session implements ControlManager, DevReverseProxyManager {
       if (!this.closing) {
         this.fail(errorMessage(err));
       }
+    } finally {
+      lock?.release();
     }
   }
 
@@ -675,6 +716,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
       return;
     }
     this.closing = true;
+    this.users.close();
     // The session's start hook still running is abandoned, and what its infra startup's hooks
     // run is asked to end.
     if (this.runningStartHook) {
@@ -753,7 +795,7 @@ export class Session implements ControlManager, DevReverseProxyManager {
     if (this.startedAt > 0) {
       this.events.write({
         type: 'session-end',
-        cause: reason === 'signal' ? 'signal' : failed || reason === 'startup-failed' ? 'error' : 'quit', // oxfmt-ignore
+        cause: reason === 'signal' ? 'signal' : failed || reason === 'startup-failed' ? 'error' : reason === 'unused' ? 'unused' : 'quit', // oxfmt-ignore
         // Why its start failed, where `stackctl status` and a wait find it once it is gone.
         ...(failed && this.failure ? { error: this.failure.message } : {}),
         durationMs: Date.now() - this.startedAt,
@@ -845,6 +887,13 @@ export class Session implements ControlManager, DevReverseProxyManager {
     } else if (outcome === 'abandoned') {
       say(chalk.yellow(abandonedLine(hook, 'budget')));
     }
+  }
+
+  /** A process began or stopped using the session. */
+  private userChanged(action: 'attached' | 'left', user: SessionUser): void {
+    this.events.write({ type: 'session-user', action, userPid: user.pid, user: user.by });
+    const pid = user.pid === null ? '' : ` (pid ${String(user.pid)})`;
+    this.supervisor.log.system.info(`${action}${pid}: ${describeUser(user)}`);
   }
 
   /** One of the session's own lines, under `[session]`. */

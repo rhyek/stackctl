@@ -112,7 +112,7 @@ export type {
   SessionStartContext,
   SessionStopContext,
 } from './session-lifecycle';
-// A test suite's stack: a detached headless session, started or reused, waited on until healthy.
+// A test suite's stack: a headless session it starts, or one it attaches to, once healthy.
 export { startStack, stackEnvironment } from './stack';
 export type { StartStackOptions, Stack } from './stack';
 // One command with a service's directory and environment, as `stackctl exec` and `stackctl run` run
@@ -164,6 +164,7 @@ export type {
   SessionServiceStatus,
   SessionStartHooks,
 } from './control-client';
+export type { SessionUser } from './session-users';
 export type { EventBy, EventEntry, EventEnvelope, EventLine } from './event-log';
 export type { ServiceAction } from './control-server';
 export type { InfraAction, InfraStatus } from './infra/control';
