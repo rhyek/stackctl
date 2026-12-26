@@ -6,8 +6,9 @@ import { defineConfig } from 'stackctl';
 // With a TLS terminator serving a real domain in front of the proxy (docs/config/reverse-proxy.md,
 // "Behind a TLS terminator"), name the domain as ROOT_DOMAIN in `.env.development.local`, and the
 // site is at https://docs.<ROOT_DOMAIN> instead. A worktree of this repo gets ports of its own
-// (`.env.<profile>.worktree`, which sets GIT_WORKTREE) and always serves on localhost, at
-// http://docs.localhost:<its DEV_REVERSE_PROXY_PORT>, whatever domain it is given.
+// (`.env.<profile>.worktree`), and a domain of its own where the terminator serves one. Where it
+// doesn't, that file sets STACKCTL_WORKTREE and the site is on localhost, at
+// http://docs.localhost:<its DEV_REVERSE_PROXY_PORT>.
 
 export default defineConfig({
   env: {
@@ -18,7 +19,7 @@ export default defineConfig({
   reverseProxy: {
     port: ({ envs }) => Number(envs.DEV_REVERSE_PROXY_PORT),
     publicAddress: ({ envs }) =>
-      envs.ROOT_DOMAIN && !envs.GIT_WORKTREE
+      envs.ROOT_DOMAIN && !envs.STACKCTL_WORKTREE
         ? { domain: envs.ROOT_DOMAIN, scheme: 'https' }
         : {
             domain: 'localhost',
