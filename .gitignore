@@ -5,6 +5,8 @@ dist/
 # Personal env overrides. The example's other .env files are committed on purpose —
 # they're synthetic demo content — but the `.local` tier never should be.
 .env*.local
+# Which address this machine's TLS terminator serves a checkout at
+/workstation-access.yaml
 # A link to files this machine needs that git must never see, such as the agent recording's
 # API key. A symlink, so no trailing slash.
 /.local
